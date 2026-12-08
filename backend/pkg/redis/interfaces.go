@@ -35,6 +35,12 @@ type PubSubBroker interface {
 	Subscribe(ctx context.Context, channels ...string) (Subscription, error)
 }
 
+// SessionRevocationStore tracks invalidated JWT session IDs (jti) in Redis until expiry.
+type SessionRevocationStore interface {
+	Revoke(ctx context.Context, tokenID string, ttl time.Duration) error
+	IsRevoked(ctx context.Context, tokenID string) (bool, error)
+}
+
 type counterStore struct {
 	client *goredis.Client
 }
@@ -157,4 +163,39 @@ func (s *redisSubscription) Close() error {
 		close(s.done)
 	}
 	return s.ps.Close()
+}
+
+const revokedSessionKeyPrefix = "polvex:auth:revoked:"
+
+type sessionRevocationStore struct {
+	client *goredis.Client
+}
+
+// NewSessionRevocationStore creates a Redis-backed SessionRevocationStore.
+func NewSessionRevocationStore(client *goredis.Client) SessionRevocationStore {
+	return &sessionRevocationStore{client: client}
+}
+
+func (s *sessionRevocationStore) Revoke(ctx context.Context, tokenID string, ttl time.Duration) error {
+	if s.client == nil {
+		return errors.New("redis client is not initialized")
+	}
+	if tokenID == "" || ttl <= 0 {
+		return nil
+	}
+	return s.client.Set(ctx, revokedSessionKeyPrefix+tokenID, "1", ttl).Err()
+}
+
+func (s *sessionRevocationStore) IsRevoked(ctx context.Context, tokenID string) (bool, error) {
+	if s.client == nil {
+		return true, errors.New("redis client is not initialized")
+	}
+	if tokenID == "" {
+		return true, nil
+	}
+	count, err := s.client.Exists(ctx, revokedSessionKeyPrefix+tokenID).Result()
+	if err != nil {
+		return true, err
+	}
+	return count > 0, nil
 }

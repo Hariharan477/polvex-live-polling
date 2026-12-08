@@ -93,6 +93,19 @@ func (s stubGoogleVerifier) Verify(ctx context.Context, rawIDToken, expectedAudi
 	return s.verifyFn(ctx, rawIDToken, expectedAudience)
 }
 
+type stubRevocationStore struct {
+	revoked map[string]bool
+}
+
+func (s *stubRevocationStore) Revoke(_ context.Context, tokenID string, _ time.Duration) error {
+	s.revoked[tokenID] = true
+	return nil
+}
+
+func (s *stubRevocationStore) IsRevoked(_ context.Context, tokenID string) (bool, error) {
+	return s.revoked[tokenID], nil
+}
+
 func testAuthSettings() config.AuthSettings {
 	return config.AuthSettings{
 		JWTSecret:      "0123456789abcdef0123456789abcdef",
@@ -111,8 +124,9 @@ func TestAuthHandlersFlow(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	repo := newStubUserRepo()
+	revStore := &stubRevocationStore{revoked: make(map[string]bool)}
 	authCfg := testAuthSettings()
-	authSvc := services.NewAuthService(repo, authCfg)
+	authSvc := services.NewAuthServiceWithDependencies(repo, authCfg, nil, revStore)
 	handler := NewAuthHandler(authSvc, authCfg)
 
 	engine := gin.New()
@@ -223,6 +237,15 @@ func TestAuthHandlersFlow(t *testing.T) {
 		if ck.Name == authCfg.CookieName && ck.MaxAge >= 0 {
 			t.Errorf("expected auth cookie to be cleared (MaxAge < 0), got %+v", ck)
 		}
+	}
+
+	// 8. Replaying previously valid auth cookie after logout must fail with 401
+	replayReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	replayReq.AddCookie(authCookie)
+	replayRec := httptest.NewRecorder()
+	engine.ServeHTTP(replayRec, replayReq)
+	if replayRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when replaying invalidated token after logout, got %d", replayRec.Code)
 	}
 }
 

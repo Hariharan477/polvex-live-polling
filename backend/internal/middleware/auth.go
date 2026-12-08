@@ -14,10 +14,10 @@ const (
 	contextAuthUserEmailKey = "auth_user_email"
 )
 
-// RequireAuth validates JWT access tokens from HttpOnly cookies or Bearer headers.
+// RequireAuth validates JWT access tokens and session revocation state from HttpOnly cookies or Bearer headers.
 func RequireAuth(authService services.AuthService, cookieName string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		token := extractToken(c, cookieName)
+		token := ExtractToken(c, cookieName)
 		if token == "" {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, models.ErrorResponse{
 				Error:      "unauthorized",
@@ -27,7 +27,7 @@ func RequireAuth(authService services.AuthService, cookieName string) gin.Handle
 			return
 		}
 
-		claims, err := authService.VerifyAccessToken(token)
+		claims, err := authService.VerifySession(c.Request.Context(), token)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, models.ErrorResponse{
 				Error:      "unauthorized",
@@ -53,7 +53,8 @@ func GetAuthUserID(c *gin.Context) (string, bool) {
 	return userID, ok && userID != ""
 }
 
-func extractToken(c *gin.Context, cookieName string) string {
+// ExtractToken reads the JWT from the configured HttpOnly cookie or Authorization Bearer header.
+func ExtractToken(c *gin.Context, cookieName string) string {
 	if cookieName != "" {
 		if cookieVal, err := c.Cookie(cookieName); err == nil && strings.TrimSpace(cookieVal) != "" {
 			return strings.TrimSpace(cookieVal)

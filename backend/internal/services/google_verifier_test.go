@@ -10,11 +10,50 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"google.golang.org/api/option"
 )
+
+type googleJWK struct {
+	Kty string `json:"kty"`
+	Alg string `json:"alg"`
+	Use string `json:"use"`
+	Kid string `json:"kid"`
+	N   string `json:"n"`
+	E   string `json:"e"`
+}
+
+type googleJWKSResponse struct {
+	Keys []googleJWK `json:"keys"`
+}
+
+type googleIDTokenClaims struct {
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	Name          string `json:"name"`
+	Audience      string `json:"aud"`
+	jwt.RegisteredClaims
+}
+
+type certsRewriteTransport struct {
+	targetBaseURL string
+	inner         http.RoundTripper
+}
+
+func (t *certsRewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	parsedTarget, err := url.Parse(t.targetBaseURL)
+	if err != nil {
+		return nil, err
+	}
+	cloned := req.Clone(req.Context())
+	cloned.URL.Scheme = parsedTarget.Scheme
+	cloned.URL.Host = parsedTarget.Host
+	return t.inner.RoundTrip(cloned)
+}
 
 func generateTestRSAKeyPair(t *testing.T) (*rsa.PrivateKey, googleJWK) {
 	t.Helper()
@@ -51,10 +90,10 @@ func signGoogleTestToken(
 		Email:         email,
 		EmailVerified: emailVerified,
 		Name:          "Ada Lovelace",
+		Audience:      audience,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   sub,
 			Issuer:    issuer,
-			Audience:  jwt.ClaimStrings{audience},
 			IssuedAt:  jwt.NewNumericDate(expiresAt.Add(-30 * time.Minute)),
 			ExpiresAt: jwt.NewNumericDate(expiresAt),
 		},
@@ -69,7 +108,7 @@ func signGoogleTestToken(
 	return signed
 }
 
-func TestJWKSGoogleTokenVerifier(t *testing.T) {
+func TestOfficialGoogleTokenVerifier(t *testing.T) {
 	priv, jwk := generateTestRSAKeyPair(t)
 	otherPriv, _ := generateTestRSAKeyPair(t)
 
@@ -80,24 +119,36 @@ func TestJWKSGoogleTokenVerifier(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	verifier := &JWKSGoogleTokenVerifier{
-		jwksURL:    srv.URL,
-		httpClient: srv.Client(),
-		now:        func() time.Time { return now },
-		keys:       make(map[string]*rsa.PublicKey),
+	transport := srv.Client().Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	httpClient := &http.Client{
+		Transport: &certsRewriteTransport{
+			targetBaseURL: srv.URL,
+			inner:         transport,
+		},
 	}
 
-	const clientID = "test-google-client-id.apps.googleusercontent.com"
+	verifier, err := NewOfficialGoogleTokenVerifier(
+		context.Background(),
+		option.WithHTTPClient(httpClient),
+	)
+	if err != nil {
+		t.Fatalf("failed to create OfficialGoogleTokenVerifier: %v", err)
+	}
+
+	const clientID = "419421910557-7t5s8pkfhavs0ma9dl1u000e2m5hro0m.apps.googleusercontent.com"
+	now := time.Now().UTC()
 
 	t.Run("valid Google ID token succeeds", func(t *testing.T) {
 		tok := signGoogleTestToken(
 			t, priv, "test-key-1", "https://accounts.google.com", clientID,
 			"Ada@Example.COM", true, "google-sub-123", now.Add(30*time.Minute),
 		)
-		claims, err := verifier.Verify(context.Background(), tok, clientID)
-		if err != nil {
-			t.Fatalf("expected valid token, got %v", err)
+		claims, verifyErr := verifier.Verify(context.Background(), tok, clientID)
+		if verifyErr != nil {
+			t.Fatalf("expected valid token, got %v", verifyErr)
 		}
 		if claims.Sub != "google-sub-123" || claims.Email != "ada@example.com" || !claims.EmailVerified {
 			t.Errorf("unexpected claims: %+v", claims)
@@ -107,10 +158,10 @@ func TestJWKSGoogleTokenVerifier(t *testing.T) {
 	t.Run("expired token rejected", func(t *testing.T) {
 		tok := signGoogleTestToken(
 			t, priv, "test-key-1", "https://accounts.google.com", clientID,
-			"ada@example.com", true, "google-sub-123", now.Add(-1*time.Minute),
+			"ada@example.com", true, "google-sub-123", now.Add(-5*time.Minute),
 		)
-		if _, err := verifier.Verify(context.Background(), tok, clientID); !errors.Is(err, ErrInvalidToken) {
-			t.Fatalf("expected ErrInvalidToken for expired token, got %v", err)
+		if _, verifyErr := verifier.Verify(context.Background(), tok, clientID); !errors.Is(verifyErr, ErrInvalidToken) {
+			t.Fatalf("expected ErrInvalidToken for expired token, got %v", verifyErr)
 		}
 	})
 
@@ -119,8 +170,8 @@ func TestJWKSGoogleTokenVerifier(t *testing.T) {
 			t, priv, "test-key-1", "https://accounts.google.com", "wrong-client-id",
 			"ada@example.com", true, "google-sub-123", now.Add(30*time.Minute),
 		)
-		if _, err := verifier.Verify(context.Background(), tok, clientID); !errors.Is(err, ErrInvalidToken) {
-			t.Fatalf("expected ErrInvalidToken for wrong audience, got %v", err)
+		if _, verifyErr := verifier.Verify(context.Background(), tok, clientID); !errors.Is(verifyErr, ErrInvalidToken) {
+			t.Fatalf("expected ErrInvalidToken for wrong audience, got %v", verifyErr)
 		}
 	})
 
@@ -129,8 +180,8 @@ func TestJWKSGoogleTokenVerifier(t *testing.T) {
 			t, priv, "test-key-1", "https://evil.example.com", clientID,
 			"ada@example.com", true, "google-sub-123", now.Add(30*time.Minute),
 		)
-		if _, err := verifier.Verify(context.Background(), tok, clientID); !errors.Is(err, ErrInvalidToken) {
-			t.Fatalf("expected ErrInvalidToken for wrong issuer, got %v", err)
+		if _, verifyErr := verifier.Verify(context.Background(), tok, clientID); !errors.Is(verifyErr, ErrInvalidToken) {
+			t.Fatalf("expected ErrInvalidToken for wrong issuer, got %v", verifyErr)
 		}
 	})
 
@@ -139,8 +190,8 @@ func TestJWKSGoogleTokenVerifier(t *testing.T) {
 			t, otherPriv, "test-key-1", "https://accounts.google.com", clientID,
 			"ada@example.com", true, "google-sub-123", now.Add(30*time.Minute),
 		)
-		if _, err := verifier.Verify(context.Background(), tok, clientID); !errors.Is(err, ErrInvalidToken) {
-			t.Fatalf("expected ErrInvalidToken for invalid signature, got %v", err)
+		if _, verifyErr := verifier.Verify(context.Background(), tok, clientID); !errors.Is(verifyErr, ErrInvalidToken) {
+			t.Fatalf("expected ErrInvalidToken for invalid signature, got %v", verifyErr)
 		}
 	})
 
@@ -149,8 +200,8 @@ func TestJWKSGoogleTokenVerifier(t *testing.T) {
 			t, priv, "test-key-1", "https://accounts.google.com", clientID,
 			"ada@example.com", false, "google-sub-123", now.Add(30*time.Minute),
 		)
-		if _, err := verifier.Verify(context.Background(), tok, clientID); !errors.Is(err, ErrGoogleEmailNotVerified) {
-			t.Fatalf("expected ErrGoogleEmailNotVerified, got %v", err)
+		if _, verifyErr := verifier.Verify(context.Background(), tok, clientID); !errors.Is(verifyErr, ErrGoogleEmailNotVerified) {
+			t.Fatalf("expected ErrGoogleEmailNotVerified, got %v", verifyErr)
 		}
 	})
 }

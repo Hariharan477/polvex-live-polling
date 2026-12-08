@@ -106,6 +106,11 @@ func (c *Client) PubSub() PubSubBroker {
 	return NewPubSubBroker(c.client)
 }
 
+// SessionRevocations returns a Redis-backed SessionRevocationStore adapter.
+func (c *Client) SessionRevocations() SessionRevocationStore {
+	return NewSessionRevocationStore(c.client)
+}
+
 // Close gracefully closes the Redis client and its connection pool.
 func (c *Client) Close() error {
 	if c == nil || c.client == nil {

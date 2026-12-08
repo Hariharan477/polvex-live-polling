@@ -14,6 +14,7 @@ import (
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/config"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/models"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/repository"
+	"github.com/Hariharan477/polvex-live-polling/backend/pkg/redis"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -27,7 +28,7 @@ var (
 	ErrAccountConflict = errors.New("an account with this email already exists; please sign in with your email and password")
 	// ErrInvalidCredentials indicates failed login with a generic message.
 	ErrInvalidCredentials = errors.New("invalid email or password")
-	// ErrInvalidToken indicates a missing, malformed, or expired JWT.
+	// ErrInvalidToken indicates a missing, malformed, revoked, or expired JWT.
 	ErrInvalidToken = errors.New("invalid or expired authentication token")
 	// ErrUserNotFound indicates the authenticated user record no longer exists.
 	ErrUserNotFound = errors.New("user not found")
@@ -54,20 +55,23 @@ type TokenClaims struct {
 	jwt.RegisteredClaims
 }
 
-// AuthService manages user registration, login, Google Sign-In, and JWT verification.
+// AuthService manages user registration, login, Google Sign-In, session revocation, and JWT verification.
 type AuthService interface {
 	Register(ctx context.Context, req models.RegisterRequest) (*models.User, string, error)
 	Login(ctx context.Context, req models.LoginRequest) (*models.User, string, error)
 	LoginWithGoogle(ctx context.Context, idToken string) (*models.User, string, error)
+	Logout(ctx context.Context, tokenString string) error
 	GetUserByID(ctx context.Context, userID string) (*models.User, error)
 	VerifyAccessToken(tokenString string) (*TokenClaims, error)
+	VerifySession(ctx context.Context, tokenString string) (*TokenClaims, error)
 }
 
 type authService struct {
-	repo           repository.UserRepository
-	cfg            config.AuthSettings
-	googleVerifier GoogleTokenVerifier
-	now            func() time.Time
+	repo            repository.UserRepository
+	cfg             config.AuthSettings
+	googleVerifier  GoogleTokenVerifier
+	revocationStore redis.SessionRevocationStore
+	now             func() time.Time
 }
 
 // NewAuthService constructs an AuthService backed by UserRepository and AuthSettings.
@@ -90,6 +94,22 @@ func NewAuthServiceWithGoogle(
 		cfg:            cfg,
 		googleVerifier: googleVerifier,
 		now:            func() time.Time { return time.Now().UTC() },
+	}
+}
+
+// NewAuthServiceWithDependencies constructs an AuthService with Google verification and Redis session revocation.
+func NewAuthServiceWithDependencies(
+	repo repository.UserRepository,
+	cfg config.AuthSettings,
+	googleVerifier GoogleTokenVerifier,
+	revocationStore redis.SessionRevocationStore,
+) AuthService {
+	return &authService{
+		repo:            repo,
+		cfg:             cfg,
+		googleVerifier:  googleVerifier,
+		revocationStore: revocationStore,
+		now:             func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -230,7 +250,6 @@ func (s *authService) LoginWithGoogle(ctx context.Context, idToken string) (*mod
 
 	if createErr := s.repo.Create(ctx, newUser); createErr != nil {
 		if errors.Is(createErr, repository.ErrDuplicateGoogleSub) {
-			// Concurrent Google registration with same sub; retry lookup by sub.
 			retryUser, retryErr := s.repo.FindByGoogleSub(ctx, claims.Sub)
 			if retryErr == nil {
 				token, tokenErr := s.issueAccessToken(retryUser)
@@ -252,6 +271,28 @@ func (s *authService) LoginWithGoogle(ctx context.Context, idToken string) (*mod
 	}
 
 	return newUser, token, nil
+}
+
+func (s *authService) Logout(ctx context.Context, tokenString string) error {
+	if s.revocationStore == nil || strings.TrimSpace(tokenString) == "" {
+		return nil
+	}
+
+	claims, err := s.VerifyAccessToken(tokenString)
+	if err != nil {
+		return nil
+	}
+
+	if claims.ID == "" || claims.ExpiresAt == nil {
+		return nil
+	}
+
+	remainingTTL := claims.ExpiresAt.Time.Sub(s.now())
+	if remainingTTL <= 0 {
+		return nil
+	}
+
+	return s.revocationStore.Revoke(ctx, claims.ID, remainingTTL)
 }
 
 func (s *authService) GetUserByID(ctx context.Context, userID string) (*models.User, error) {
@@ -285,6 +326,22 @@ func (s *authService) VerifyAccessToken(tokenString string) (*TokenClaims, error
 	)
 	if err != nil || !parsed.Valid || strings.TrimSpace(claims.Subject) == "" {
 		return nil, ErrInvalidToken
+	}
+
+	return claims, nil
+}
+
+func (s *authService) VerifySession(ctx context.Context, tokenString string) (*TokenClaims, error) {
+	claims, err := s.VerifyAccessToken(tokenString)
+	if err != nil {
+		return nil, err
+	}
+
+	if s.revocationStore != nil {
+		revoked, revErr := s.revocationStore.IsRevoked(ctx, claims.ID)
+		if revErr != nil || revoked {
+			return nil, ErrInvalidToken
+		}
 	}
 
 	return claims, nil

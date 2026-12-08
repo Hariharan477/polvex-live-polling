@@ -125,6 +125,16 @@ func (h *AuthHandler) GoogleLogin(c *gin.Context) {
 
 // Logout handles POST /api/v1/auth/logout.
 func (h *AuthHandler) Logout(c *gin.Context) {
+	token := middleware.ExtractToken(c, h.authCfg.CookieName)
+	if err := h.authService.Logout(c.Request.Context(), token); err != nil {
+		c.JSON(http.StatusServiceUnavailable, models.ErrorResponse{
+			Error:      "logout_failed",
+			Message:    "Unable to invalidate authentication session",
+			StatusCode: http.StatusServiceUnavailable,
+		})
+		return
+	}
+
 	h.clearCookie(c, h.authCfg.CookieName, true)
 	h.clearCookie(c, h.authCfg.CSRFCookieName, false)
 

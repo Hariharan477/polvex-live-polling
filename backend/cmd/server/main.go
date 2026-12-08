@@ -67,8 +67,16 @@ func run() error {
 	)
 	healthHandler := handlers.NewHealthHandler(healthService)
 
-	googleVerifier := services.NewJWKSGoogleTokenVerifier()
-	authService := services.NewAuthServiceWithGoogle(userRepo, cfg.Auth, googleVerifier)
+	googleVerifier, err := services.NewOfficialGoogleTokenVerifier(context.Background())
+	if err != nil {
+		return err
+	}
+	authService := services.NewAuthServiceWithDependencies(
+		userRepo,
+		cfg.Auth,
+		googleVerifier,
+		redisClient.SessionRevocations(),
+	)
 	authHandler := handlers.NewAuthHandler(authService, cfg.Auth)
 
 	engine := router.NewRouter(cfg, healthHandler, authHandler, authService)

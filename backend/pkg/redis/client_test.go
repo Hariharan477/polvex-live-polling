@@ -135,4 +135,27 @@ func TestRedisLiveIntegration(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for Redis Pub/Sub message")
 	}
+
+	revocations := client.SessionRevocations()
+	jti := "test-jti-123"
+	t.Cleanup(func() {
+		_ = client.Raw().Del(context.Background(), revokedSessionKeyPrefix+jti).Err()
+	})
+	revokedBefore, err := revocations.IsRevoked(ctx, jti)
+	if err != nil {
+		t.Fatalf("IsRevoked failed: %v", err)
+	}
+	if revokedBefore {
+		t.Fatal("expected token not to be revoked initially")
+	}
+	if err := revocations.Revoke(ctx, jti, 30*time.Second); err != nil {
+		t.Fatalf("Revoke failed: %v", err)
+	}
+	revokedAfter, err := revocations.IsRevoked(ctx, jti)
+	if err != nil {
+		t.Fatalf("IsRevoked after Revoke failed: %v", err)
+	}
+	if !revokedAfter {
+		t.Fatal("expected token to be marked revoked in Redis")
+	}
 }

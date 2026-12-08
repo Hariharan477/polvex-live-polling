@@ -37,7 +37,7 @@ const (
 	defaultRedisMinIdleConns = 5
 
 	defaultJWTIssuer           = "polvex-api"
-	defaultJWTAccessTTLMinutes = 60
+	defaultJWTAccessTTLMinutes = 15
 	defaultAuthCookieName      = "polvex_access_token"
 	defaultCSRFCookieName      = "polvex_csrf_token"
 	defaultBcryptCost          = 12

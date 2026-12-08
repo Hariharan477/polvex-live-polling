@@ -96,6 +96,23 @@ func (s stubGoogleVerifier) Verify(_ context.Context, _, expectedAudience string
 	return s.claims, nil
 }
 
+type memoryRevocationStore struct {
+	revoked map[string]bool
+}
+
+func newMemoryRevocationStore() *memoryRevocationStore {
+	return &memoryRevocationStore{revoked: make(map[string]bool)}
+}
+
+func (m *memoryRevocationStore) Revoke(_ context.Context, tokenID string, _ time.Duration) error {
+	m.revoked[tokenID] = true
+	return nil
+}
+
+func (m *memoryRevocationStore) IsRevoked(_ context.Context, tokenID string) (bool, error) {
+	return m.revoked[tokenID], nil
+}
+
 func testAuthConfig() config.AuthSettings {
 	return config.AuthSettings{
 		JWTSecret:      "0123456789abcdef0123456789abcdef",
@@ -322,4 +339,31 @@ func TestAuthServiceGoogleSignInLifecycleAndConflictProtection(t *testing.T) {
 			t.Fatalf("expected ErrInvalidCredentials for password login on Google-only account, got %v", loginErr)
 		}
 	})
+}
+
+func TestAuthServiceLogoutInvalidatesSession(t *testing.T) {
+	repo := newMemoryUserRepo()
+	revStore := newMemoryRevocationStore()
+	svc := NewAuthServiceWithDependencies(repo, testAuthConfig(), nil, revStore)
+
+	_, token, err := svc.Register(context.Background(), models.RegisterRequest{
+		FullName: "Session User",
+		Email:    "session@example.com",
+		Password: "Password123",
+	})
+	if err != nil {
+		t.Fatalf("register failed: %v", err)
+	}
+
+	if _, verifyErr := svc.VerifySession(context.Background(), token); verifyErr != nil {
+		t.Fatalf("expected active session before logout, got %v", verifyErr)
+	}
+
+	if logoutErr := svc.Logout(context.Background(), token); logoutErr != nil {
+		t.Fatalf("logout failed: %v", logoutErr)
+	}
+
+	if _, afterErr := svc.VerifySession(context.Background(), token); !errors.Is(afterErr, ErrInvalidToken) {
+		t.Fatalf("expected ErrInvalidToken after logout session invalidation, got %v", afterErr)
+	}
 }
