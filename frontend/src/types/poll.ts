@@ -1,0 +1,54 @@
+export type PollStatus = 'open' | 'closed';
+
+export interface PollOption {
+  readonly id: string;
+  readonly text: string;
+}
+
+export interface Poll {
+  readonly id: string;
+  readonly shareId: string;
+  readonly question: string;
+  readonly description: string;
+  readonly options: readonly PollOption[];
+  readonly creatorId: string;
+  readonly status: PollStatus;
+  readonly isExpired: boolean;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly expiresAt?: string;
+}
+
+export interface PublicPoll {
+  readonly shareId: string;
+  readonly question: string;
+  readonly description: string;
+  readonly options: readonly PollOption[];
+  readonly status: PollStatus;
+  readonly isExpired: boolean;
+  readonly createdAt: string;
+  readonly expiresAt?: string;
+}
+
+export interface PollListResponse {
+  readonly polls: readonly Poll[];
+  readonly page: number;
+  readonly limit: number;
+  readonly total: number;
+  readonly totalPages: number;
+}
+
+export interface CreatePollPayload {
+  readonly question: string;
+  readonly description: string;
+  readonly options: readonly string[];
+  readonly expiresAt?: string;
+}
+
+export interface UpdatePollPayload {
+  readonly question?: string;
+  readonly description?: string;
+  readonly options?: readonly string[];
+  readonly expiresAt?: string;
+  readonly clearExpiresAt?: boolean;
+}

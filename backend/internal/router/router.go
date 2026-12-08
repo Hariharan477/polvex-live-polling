@@ -16,6 +16,7 @@ func NewRouter(
 	healthHandler *handlers.HealthHandler,
 	authHandler *handlers.AuthHandler,
 	authService services.AuthService,
+	pollHandler *handlers.PollHandler,
 ) *gin.Engine {
 	switch strings.ToLower(cfg.AppEnv) {
 	case "production":
@@ -50,6 +51,23 @@ func NewRouter(
 				authGroup.POST("/google", authHandler.GoogleLogin)
 				authGroup.POST("/logout", authHandler.Logout)
 				authGroup.GET("/me", middleware.RequireAuth(authService, cfg.Auth.CookieName), authHandler.Me)
+			}
+		}
+
+		if pollHandler != nil && authService != nil {
+			pollsGroup := v1.Group("/polls")
+			{
+				pollsGroup.GET("/share/:shareId", pollHandler.GetByShareID)
+
+				protectedPolls := pollsGroup.Group("")
+				protectedPolls.Use(middleware.RequireAuth(authService, cfg.Auth.CookieName))
+				{
+					protectedPolls.POST("", pollHandler.Create)
+					protectedPolls.GET("", pollHandler.ListMine)
+					protectedPolls.GET("/:id", pollHandler.GetByID)
+					protectedPolls.PATCH("/:id", pollHandler.Update)
+					protectedPolls.PATCH("/:id/close", pollHandler.Close)
+				}
 			}
 		}
 	}

@@ -60,7 +60,7 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
 }
 
 async function executeRequest<T>(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PATCH',
   path: string,
   body?: unknown,
   options: RequestOptions = {},
@@ -143,4 +143,12 @@ export async function apiPost<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   return executeRequest<T>('POST', path, body, options);
+}
+
+export async function apiPatch<T>(
+  path: string,
+  body?: unknown,
+  options: RequestOptions = {},
+): Promise<T> {
+  return executeRequest<T>('PATCH', path, body, options);
 }

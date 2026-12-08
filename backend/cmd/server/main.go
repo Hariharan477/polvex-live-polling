@@ -56,7 +56,8 @@ func run() error {
 	verifyInitialConnectivity(cfg.ReadinessTimeout, dbClient, redisClient)
 
 	userRepo := repository.NewMongoUserRepository(dbClient.Database())
-	ensureUserIndexes(cfg.Mongo.ConnectTimeout, userRepo)
+	pollRepo := repository.NewMongoPollRepository(dbClient.Database())
+	ensureDatabaseIndexes(cfg.Mongo.ConnectTimeout, userRepo, pollRepo)
 
 	healthService := services.NewHealthServiceWithDependencies(
 		cfg.AppEnv,
@@ -79,7 +80,10 @@ func run() error {
 	)
 	authHandler := handlers.NewAuthHandler(authService, cfg.Auth)
 
-	engine := router.NewRouter(cfg, healthHandler, authHandler, authService)
+	pollService := services.NewPollService(pollRepo)
+	pollHandler := handlers.NewPollHandler(pollService)
+
+	engine := router.NewRouter(cfg, healthHandler, authHandler, authService, pollHandler)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -140,7 +144,11 @@ func verifyInitialConnectivity(timeout time.Duration, dbClient *database.Client,
 	}
 }
 
-func ensureUserIndexes(timeout time.Duration, userRepo repository.UserRepository) {
+func ensureDatabaseIndexes(
+	timeout time.Duration,
+	userRepo repository.UserRepository,
+	pollRepo repository.PollRepository,
+) {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
@@ -149,5 +157,8 @@ func ensureUserIndexes(timeout time.Duration, userRepo repository.UserRepository
 
 	if err := userRepo.EnsureIndexes(ctx); err != nil {
 		log.Printf("warning: failed to ensure user indexes on startup: %v", err)
+	}
+	if err := pollRepo.EnsureIndexes(ctx); err != nil {
+		log.Printf("warning: failed to ensure poll indexes on startup: %v", err)
 	}
 }

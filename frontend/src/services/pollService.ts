@@ -1,0 +1,73 @@
+import { apiGet, apiPatch, apiPost } from '@/services/apiClient';
+import type {
+  CreatePollPayload,
+  Poll,
+  PollListResponse,
+  PublicPoll,
+  UpdatePollPayload,
+} from '@/types/poll';
+
+interface SinglePollEnvelope {
+  readonly poll: Poll;
+}
+
+interface PublicPollEnvelope {
+  readonly poll: PublicPoll;
+}
+
+export async function createPoll(payload: CreatePollPayload): Promise<Poll> {
+  const res = await apiPost<SinglePollEnvelope>('/polls', payload);
+  return res.poll;
+}
+
+export async function listMyPolls(
+  page = 1,
+  limit = 6,
+  signal?: AbortSignal,
+): Promise<PollListResponse> {
+  const query = `?page=${String(page)}&limit=${String(limit)}`;
+  return apiGet<PollListResponse>(
+    `/polls${query}`,
+    signal ? { signal } : undefined,
+  );
+}
+
+export async function getPollById(
+  id: string,
+  signal?: AbortSignal,
+): Promise<Poll> {
+  const res = await apiGet<SinglePollEnvelope>(
+    `/polls/${encodeURIComponent(id)}`,
+    signal ? { signal } : undefined,
+  );
+  return res.poll;
+}
+
+export async function getPublicPollByShareId(
+  shareId: string,
+  signal?: AbortSignal,
+): Promise<PublicPoll> {
+  const res = await apiGet<PublicPollEnvelope>(
+    `/polls/share/${encodeURIComponent(shareId)}`,
+    signal ? { signal } : undefined,
+  );
+  return res.poll;
+}
+
+export async function updatePoll(
+  id: string,
+  payload: UpdatePollPayload,
+): Promise<Poll> {
+  const res = await apiPatch<SinglePollEnvelope>(
+    `/polls/${encodeURIComponent(id)}`,
+    payload,
+  );
+  return res.poll;
+}
+
+export async function closePoll(id: string): Promise<Poll> {
+  const res = await apiPatch<SinglePollEnvelope>(
+    `/polls/${encodeURIComponent(id)}/close`,
+  );
+  return res.poll;
+}

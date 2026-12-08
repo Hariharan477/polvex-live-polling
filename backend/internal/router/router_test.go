@@ -108,7 +108,7 @@ func setupTestRouter(mongoErr, redisErr error) http.Handler {
 	authSvc := services.NewAuthService(repo, cfg.Auth)
 	authHandler := handlers.NewAuthHandler(authSvc, cfg.Auth)
 
-	return NewRouter(cfg, healthHandler, authHandler, authSvc)
+	return NewRouter(cfg, healthHandler, authHandler, authSvc, nil)
 }
 
 func TestRouterHealthEndpointAndCORS(t *testing.T) {

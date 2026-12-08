@@ -28,4 +28,11 @@ export interface MessageResponse {
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated';
 
-export type AppRoute = '/login' | '/signup' | '/dashboard';
+export type AppRoute =
+  | { readonly name: 'login' }
+  | { readonly name: 'signup' }
+  | { readonly name: 'dashboard' }
+  | { readonly name: 'polls' }
+  | { readonly name: 'create-poll' }
+  | { readonly name: 'poll-details'; readonly pollId: string }
+  | { readonly name: 'public-share'; readonly shareId: string };

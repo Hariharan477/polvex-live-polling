@@ -58,10 +58,10 @@ export function Sidebar({
         </div>
 
         <div className="polvex-sidebar__footer">
-          <p className="polvex-sidebar__footer-title">Phase 2 Foundation</p>
+          <p className="polvex-sidebar__footer-title">POLVEX Workspace</p>
           <p className="polvex-sidebar__footer-copy">
-            Core React + TypeScript + Vite shell connected to Go + Gin health
-            diagnostics.
+            Create polls, generate unguessable share links, and manage active
+            sessions.
           </p>
         </div>
       </aside>

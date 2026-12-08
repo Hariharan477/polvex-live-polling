@@ -15,39 +15,13 @@ export interface DashboardShellPageProps {
   readonly onNavigate: (section: WorkspaceSectionId) => void;
 }
 
-const SECTION_COPY: Record<
-  WorkspaceSectionId,
-  { readonly title: string; readonly summary: string }
-> = {
-  overview: {
-    title: 'Real-Time Audience Polling Workspace',
-    summary:
-      'Authenticated POLVEX workspace powered by React, strict TypeScript, Go + Gin, and MongoDB JWT sessions. Ready for live poll creation and WebSocket streaming.',
-  },
-  presenter: {
-    title: 'Presenter Studio Shell',
-    summary:
-      'Reserved workspace view for creating live polls, configuring question types, and managing session codes in upcoming feature phases.',
-  },
-  audience: {
-    title: 'Audience Join Shell',
-    summary:
-      'Reserved participant viewport for entering a live session code and submitting real-time votes across desktop and mobile devices.',
-  },
-  diagnostics: {
-    title: 'System & API Diagnostics',
-    summary:
-      'Live connectivity checks against the decoupled Go + Gin backend health endpoint without mock responses.',
-  },
-};
-
 export function DashboardShellPage({
   activeSection,
   health,
   user,
   onNavigate,
 }: DashboardShellPageProps) {
-  const current = SECTION_COPY[activeSection];
+  const isDiagnostics = activeSection === 'diagnostics';
 
   return (
     <div className="polvex-page">
@@ -60,39 +34,51 @@ export function DashboardShellPage({
         </div>
 
         <h1 id="polvex-hero-title" className="polvex-hero__title">
-          {current.title}
+          {isDiagnostics
+            ? 'System & API Diagnostics'
+            : 'Real-Time Audience Polling Workspace'}
         </h1>
 
-        <p className="polvex-hero__description">{current.summary}</p>
+        <p className="polvex-hero__description">
+          {isDiagnostics
+            ? 'Live connectivity checks against the decoupled Go + Gin backend health endpoint without mock responses.'
+            : 'Authenticated POLVEX workspace powered by React, strict TypeScript, Go + Gin, MongoDB, and Redis. Create polls and distribute shareable links.'}
+        </p>
 
         <div className="polvex-hero__actions">
           <Button
             variant="primary"
             onClick={() => {
-              onNavigate('diagnostics');
-              health.refresh();
+              onNavigate('create-poll');
             }}
           >
-            Verify Backend Connection
+            + Create Poll
           </Button>
           <Button
             variant="secondary"
             onClick={() => {
-              onNavigate(
-                activeSection === 'overview' ? 'presenter' : 'overview',
-              );
+              onNavigate('polls');
             }}
           >
-            {activeSection === 'overview'
-              ? 'Preview Presenter Shell'
-              : 'Back to Overview'}
+            Open My Polls
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              onNavigate(isDiagnostics ? 'overview' : 'diagnostics');
+              if (!isDiagnostics) {
+                health.refresh();
+              }
+            }}
+          >
+            {isDiagnostics ? 'Back to Overview' : 'API Diagnostics'}
           </Button>
         </div>
       </section>
 
       <SystemStatusCard health={health} />
 
-      {activeSection !== 'diagnostics' ? (
+      {!isDiagnostics ? (
         <section aria-labelledby="polvex-modules-title">
           <div className="polvex-section-heading">
             <h2
@@ -102,7 +88,7 @@ export function DashboardShellPage({
               Modular Architecture Scope
             </h2>
             <span className="polvex-section-heading__hint">
-              Clean separation ready for feature implementation
+              Clean separation across authentication, polling, and diagnostics
             </span>
           </div>
           <ModuleRoadmapGrid />

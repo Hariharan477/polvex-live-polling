@@ -1,7 +1,8 @@
 export type WorkspaceSectionId =
+  | 'polls'
+  | 'create-poll'
+  | 'poll-details'
   | 'overview'
-  | 'presenter'
-  | 'audience'
   | 'diagnostics';
 
 export interface NavItem {

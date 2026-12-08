@@ -138,6 +138,13 @@ go run ./cmd/server
   - `POST /api/v1/auth/google` — Verifies Google Identity Services ID tokens using `google.golang.org/api/idtoken` (`GOOGLE_CLIENT_ID`) and establishes a POLVEX HttpOnly session.
   - `POST /api/v1/auth/logout` — Revokes the session token ID (`jti`) in Redis until expiry and clears session cookies (CSRF-protected).
   - `GET /api/v1/auth/me` — Returns current authenticated user profile (`401` when unauthenticated or revoked).
+- **Polls (Creation & Sharing)**:
+  - `POST /api/v1/polls` — Creates a poll owned by the authenticated user (`201 Created`).
+  - `GET /api/v1/polls` — Lists the authenticated user's polls with pagination (`?page=1&limit=10`).
+  - `GET /api/v1/polls/:id` — Returns poll details for the authenticated creator (`403` on non-owner access).
+  - `GET /api/v1/polls/share/:shareId` — Public unauthenticated endpoint returning a shared poll without internal IDs.
+  - `PATCH /api/v1/polls/:id` — Updates an open, non-expired poll owned by the authenticated creator.
+  - `PATCH /api/v1/polls/:id/close` — Closes an open poll owned by the authenticated creator.
 
 Run backend tests and build checks:
 
@@ -176,5 +183,6 @@ npm run build
 - [x] Backend Go + Gin server, configuration, graceful shutdown & `/api/v1/health`
 - [x] MongoDB & Redis infrastructure, Docker Compose & `/api/v1/ready`
 - [x] Authentication & User Management (MongoDB, bcrypt, HS256 JWT HttpOnly cookies, CSRF & React Auth UI)
+- [x] Poll Creation & Sharing (MongoDB Poll model, creator-scoped management API, unguessable share links & React Poll pages)
 - [ ] Real-time WebSocket polling engine
 - [ ] Production containerization & deployment configuration
