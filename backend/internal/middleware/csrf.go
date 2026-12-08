@@ -14,8 +14,8 @@ import (
 const CSRFHeaderName = "X-CSRF-Token"
 
 // CSRFProtection verifies exact-origin headers on state-changing requests and enforces
-// double-submit CSRF tokens whenever cookie-based authentication is present.
-func CSRFProtection(allowedOrigins []string, authCookieName, csrfCookieName string) gin.HandlerFunc {
+// double-submit CSRF tokens whenever cookie-based auth or voter session cookies are present.
+func CSRFProtection(allowedOrigins []string, sessionCookieNames []string, csrfCookieName string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		switch c.Request.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
@@ -32,8 +32,7 @@ func CSRFProtection(allowedOrigins []string, authCookieName, csrfCookieName stri
 			return
 		}
 
-		// When the session uses an HttpOnly auth cookie, require double-submit CSRF verification.
-		if authCookie, err := c.Cookie(authCookieName); err == nil && strings.TrimSpace(authCookie) != "" {
+		if hasSessionCookie(c, sessionCookieNames) {
 			csrfCookie, csrfErr := c.Cookie(csrfCookieName)
 			csrfHeader := strings.TrimSpace(c.GetHeader(CSRFHeaderName))
 			if csrfErr != nil || csrfCookie == "" || csrfHeader == "" ||
@@ -51,6 +50,18 @@ func CSRFProtection(allowedOrigins []string, authCookieName, csrfCookieName stri
 	}
 }
 
+func hasSessionCookie(c *gin.Context, cookieNames []string) bool {
+	for _, name := range cookieNames {
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		if val, err := c.Cookie(name); err == nil && strings.TrimSpace(val) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func isAllowedRequestOrigin(req *http.Request, allowedOrigins []string) bool {
 	if origin := strings.TrimSpace(req.Header.Get("Origin")); origin != "" {
 		return slices.Contains(allowedOrigins, origin)
@@ -66,6 +77,6 @@ func isAllowedRequestOrigin(req *http.Request, allowedOrigins []string) bool {
 	}
 
 	// Non-browser clients without Origin/Referer headers are permitted unless they
-	// carry an auth cookie, which still requires matching double-submit CSRF tokens.
+	// carry session cookies, which still require matching double-submit CSRF tokens.
 	return true
 }

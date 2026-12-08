@@ -133,7 +133,7 @@ func TestPollHandlersEndToEnd(t *testing.T) {
 	pollHandler := NewPollHandler(pollSvc)
 
 	engine := gin.New()
-	engine.Use(middleware.CSRFProtection([]string{"http://localhost:5173"}, authCfg.CookieName, authCfg.CSRFCookieName))
+	engine.Use(middleware.CSRFProtection([]string{"http://localhost:5173"}, []string{authCfg.CookieName}, authCfg.CSRFCookieName))
 	engine.POST("/api/v1/auth/register", authHandler.Register)
 	engine.GET("/api/v1/polls/share/:shareId", pollHandler.GetByShareID)
 

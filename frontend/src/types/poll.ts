@@ -52,3 +52,26 @@ export interface UpdatePollPayload {
   readonly expiresAt?: string;
   readonly clearExpiresAt?: boolean;
 }
+
+export interface OptionResult {
+  readonly optionId: string;
+  readonly text: string;
+  readonly votes: number;
+  readonly percentage: number;
+}
+
+export interface PollResults {
+  readonly shareId: string;
+  readonly question: string;
+  readonly status: PollStatus;
+  readonly isExpired: boolean;
+  readonly totalVotes: number;
+  readonly options: readonly OptionResult[];
+  readonly hasVoted: boolean;
+  readonly votedOptionId?: string;
+}
+
+export interface SubmitVoteResponse {
+  readonly message: string;
+  readonly results: PollResults;
+}

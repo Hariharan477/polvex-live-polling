@@ -40,6 +40,9 @@ const (
 	defaultJWTAccessTTLMinutes = 15
 	defaultAuthCookieName      = "polvex_access_token"
 	defaultCSRFCookieName      = "polvex_csrf_token"
+	defaultVoterCookieName     = "polvex_voter_id"
+	defaultVoterCookieTTLDays  = 365
+	defaultVoteRateLimitPerMin = 30
 	defaultBcryptCost          = 12
 	minJWTSecretLength         = 32
 )
@@ -80,6 +83,14 @@ type AuthSettings struct {
 	GoogleClientID string
 }
 
+// VoteSettings holds anonymous voter cookie and rate-limiting settings.
+type VoteSettings struct {
+	VoterCookieName string
+	VoterCookieTTL  time.Duration
+	VoterHashSecret string
+	RateLimitPerMin int
+}
+
 // Config holds validated application configuration loaded from environment variables.
 type Config struct {
 	AppEnv             string
@@ -94,6 +105,7 @@ type Config struct {
 	Mongo              MongoSettings
 	Redis              RedisSettings
 	Auth               AuthSettings
+	Vote               VoteSettings
 }
 
 // Load reads optional .env files and resolves configuration from environment variables.
@@ -143,6 +155,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	voteCfg, err := loadVoteSettings(authCfg.JWTSecret)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		AppEnv:             appEnv,
 		Port:               port,
@@ -156,6 +173,7 @@ func Load() (*Config, error) {
 		Mongo:              mongoCfg,
 		Redis:              redisCfg,
 		Auth:               authCfg,
+		Vote:               voteCfg,
 	}, nil
 }
 
@@ -230,6 +248,35 @@ func loadAuthSettings(appEnv string) (AuthSettings, error) {
 		CookieDomain:   strings.TrimSpace(getEnv("AUTH_COOKIE_DOMAIN", "")),
 		BcryptCost:     bcryptCost,
 		GoogleClientID: strings.TrimSpace(getEnv("GOOGLE_CLIENT_ID", "")),
+	}, nil
+}
+
+func loadVoteSettings(jwtSecret string) (VoteSettings, error) {
+	voterCookieName := strings.TrimSpace(getEnv("VOTER_COOKIE_NAME", defaultVoterCookieName))
+	if voterCookieName == "" {
+		return VoteSettings{}, errors.New("VOTER_COOKIE_NAME cannot be empty")
+	}
+
+	ttlDays, err := parsePositiveInt("VOTER_COOKIE_TTL_DAYS", defaultVoterCookieTTLDays)
+	if err != nil {
+		return VoteSettings{}, err
+	}
+
+	rateLimit, err := parsePositiveInt("VOTE_RATE_LIMIT_PER_MIN", defaultVoteRateLimitPerMin)
+	if err != nil {
+		return VoteSettings{}, err
+	}
+
+	hashSecret := strings.TrimSpace(getEnv("VOTER_HASH_SECRET", ""))
+	if hashSecret == "" {
+		hashSecret = jwtSecret
+	}
+
+	return VoteSettings{
+		VoterCookieName: voterCookieName,
+		VoterCookieTTL:  time.Duration(ttlDays) * 24 * time.Hour,
+		VoterHashSecret: hashSecret,
+		RateLimitPerMin: rateLimit,
 	}, nil
 }
 

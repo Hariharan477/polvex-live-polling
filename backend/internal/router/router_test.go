@@ -94,6 +94,12 @@ func setupTestRouter(mongoErr, redisErr error) http.Handler {
 			CookieSameSite: http.SameSiteLaxMode,
 			BcryptCost:     bcrypt.MinCost,
 		},
+		Vote: config.VoteSettings{
+			VoterCookieName: "polvex_voter_id",
+			VoterCookieTTL:  365 * 24 * time.Hour,
+			VoterHashSecret: "test-voter-secret",
+			RateLimitPerMin: 30,
+		},
 	}
 	healthSvc := services.NewHealthServiceWithDependencies(
 		cfg.AppEnv,
@@ -108,7 +114,7 @@ func setupTestRouter(mongoErr, redisErr error) http.Handler {
 	authSvc := services.NewAuthService(repo, cfg.Auth)
 	authHandler := handlers.NewAuthHandler(authSvc, cfg.Auth)
 
-	return NewRouter(cfg, healthHandler, authHandler, authSvc, nil)
+	return NewRouter(cfg, healthHandler, authHandler, authSvc, nil, nil, nil)
 }
 
 func TestRouterHealthEndpointAndCORS(t *testing.T) {

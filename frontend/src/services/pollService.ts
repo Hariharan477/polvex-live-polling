@@ -3,7 +3,9 @@ import type {
   CreatePollPayload,
   Poll,
   PollListResponse,
+  PollResults,
   PublicPoll,
+  SubmitVoteResponse,
   UpdatePollPayload,
 } from '@/types/poll';
 
@@ -13,6 +15,10 @@ interface SinglePollEnvelope {
 
 interface PublicPollEnvelope {
   readonly poll: PublicPoll;
+}
+
+interface PollResultsEnvelope {
+  readonly results: PollResults;
 }
 
 export async function createPoll(payload: CreatePollPayload): Promise<Poll> {
@@ -70,4 +76,25 @@ export async function closePoll(id: string): Promise<Poll> {
     `/polls/${encodeURIComponent(id)}/close`,
   );
   return res.poll;
+}
+
+export async function getPollResultsByShareId(
+  shareId: string,
+  signal?: AbortSignal,
+): Promise<PollResults> {
+  const res = await apiGet<PollResultsEnvelope>(
+    `/polls/share/${encodeURIComponent(shareId)}/results`,
+    signal ? { signal } : undefined,
+  );
+  return res.results;
+}
+
+export async function submitVote(
+  shareId: string,
+  optionId: string,
+): Promise<SubmitVoteResponse> {
+  return apiPost<SubmitVoteResponse>(
+    `/polls/share/${encodeURIComponent(shareId)}/votes`,
+    { optionId },
+  );
 }

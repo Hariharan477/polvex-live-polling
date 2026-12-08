@@ -145,6 +145,9 @@ go run ./cmd/server
   - `GET /api/v1/polls/share/:shareId` — Public unauthenticated endpoint returning a shared poll without internal IDs.
   - `PATCH /api/v1/polls/:id` — Updates an open, non-expired poll owned by the authenticated creator.
   - `PATCH /api/v1/polls/:id/close` — Closes an open poll owned by the authenticated creator.
+- **Voting & Results**:
+  - `POST /api/v1/polls/share/:shareId/votes` — Submits an anonymous public vote backed by an `HttpOnly` voter cookie, CSRF protection, rate limiting, MongoDB uniqueness (`pollId` + `voterIdentifierHash`), and atomic Redis counters (`409` on duplicate or closed/expired poll).
+  - `GET /api/v1/polls/share/:shareId/results` — Returns aggregated vote counts and percentages from Redis (with automatic MongoDB reconciliation).
 
 Run backend tests and build checks:
 
@@ -184,5 +187,6 @@ npm run build
 - [x] MongoDB & Redis infrastructure, Docker Compose & `/api/v1/ready`
 - [x] Authentication & User Management (MongoDB, bcrypt, HS256 JWT HttpOnly cookies, CSRF & React Auth UI)
 - [x] Poll Creation & Sharing (MongoDB Poll model, creator-scoped management API, unguessable share links & React Poll pages)
+- [x] Voting System (Anonymous HttpOnly voter identity, MongoDB authoritative Vote persistence, atomic Redis counters & reconciliation)
 - [ ] Real-time WebSocket polling engine
 - [ ] Production containerization & deployment configuration

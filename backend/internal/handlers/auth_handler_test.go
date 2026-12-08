@@ -130,7 +130,7 @@ func TestAuthHandlersFlow(t *testing.T) {
 	handler := NewAuthHandler(authSvc, authCfg)
 
 	engine := gin.New()
-	engine.Use(middleware.CSRFProtection([]string{"http://localhost:5173"}, authCfg.CookieName, authCfg.CSRFCookieName))
+	engine.Use(middleware.CSRFProtection([]string{"http://localhost:5173"}, []string{authCfg.CookieName}, authCfg.CSRFCookieName))
 	engine.POST("/api/v1/auth/register", handler.Register)
 	engine.POST("/api/v1/auth/login", handler.Login)
 	engine.POST("/api/v1/auth/logout", handler.Logout)
@@ -283,7 +283,7 @@ func TestGoogleAuthHandlerFlow(t *testing.T) {
 	handler := NewAuthHandler(authSvc, authCfg)
 
 	engine := gin.New()
-	engine.Use(middleware.CSRFProtection([]string{"http://localhost:5173"}, authCfg.CookieName, authCfg.CSRFCookieName))
+	engine.Use(middleware.CSRFProtection([]string{"http://localhost:5173"}, []string{authCfg.CookieName}, authCfg.CSRFCookieName))
 	engine.POST("/api/v1/auth/register", handler.Register)
 	engine.POST("/api/v1/auth/google", handler.GoogleLogin)
 	engine.GET("/api/v1/auth/me", middleware.RequireAuth(authSvc, authCfg.CookieName), handler.Me)

@@ -111,6 +111,11 @@ func (c *Client) SessionRevocations() SessionRevocationStore {
 	return NewSessionRevocationStore(c.client)
 }
 
+// VoteCounters returns a Redis-backed VoteCounterStore adapter.
+func (c *Client) VoteCounters() VoteCounterStore {
+	return NewVoteCounterStore(c.client)
+}
+
 // Close gracefully closes the Redis client and its connection pool.
 func (c *Client) Close() error {
 	if c == nil || c.client == nil {

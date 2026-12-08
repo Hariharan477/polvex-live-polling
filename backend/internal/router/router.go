@@ -8,6 +8,7 @@ import (
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/middleware"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/services"
 	"github.com/gin-gonic/gin"
+	goredis "github.com/redis/go-redis/v9"
 )
 
 // NewRouter initializes the Gin engine with middleware and versioned API routes.
@@ -17,6 +18,8 @@ func NewRouter(
 	authHandler *handlers.AuthHandler,
 	authService services.AuthService,
 	pollHandler *handlers.PollHandler,
+	voteHandler *handlers.VoteHandler,
+	redisRaw *goredis.Client,
 ) *gin.Engine {
 	switch strings.ToLower(cfg.AppEnv) {
 	case "production":
@@ -38,7 +41,11 @@ func NewRouter(
 	engine.NoMethod(middleware.MethodNotAllowedHandler())
 
 	v1 := engine.Group("/api/v1")
-	v1.Use(middleware.CSRFProtection(cfg.CORSAllowedOrigins, cfg.Auth.CookieName, cfg.Auth.CSRFCookieName))
+	v1.Use(middleware.CSRFProtection(
+		cfg.CORSAllowedOrigins,
+		[]string{cfg.Auth.CookieName, cfg.Vote.VoterCookieName},
+		cfg.Auth.CSRFCookieName,
+	))
 	{
 		v1.GET("/health", healthHandler.GetHealth)
 		v1.GET("/ready", healthHandler.GetReady)
@@ -57,7 +64,17 @@ func NewRouter(
 		if pollHandler != nil && authService != nil {
 			pollsGroup := v1.Group("/polls")
 			{
-				pollsGroup.GET("/share/:shareId", pollHandler.GetByShareID)
+				if voteHandler != nil {
+					pollsGroup.GET("/share/:shareId", voteHandler.EnsureVoterSessionMiddleware(), pollHandler.GetByShareID)
+					pollsGroup.GET("/share/:shareId/results", voteHandler.GetResults)
+					pollsGroup.POST(
+						"/share/:shareId/votes",
+						middleware.RateLimit(redisRaw, "vote", cfg.Vote.RateLimitPerMin),
+						voteHandler.SubmitVote,
+					)
+				} else {
+					pollsGroup.GET("/share/:shareId", pollHandler.GetByShareID)
+				}
 
 				protectedPolls := pollsGroup.Group("")
 				protectedPolls.Use(middleware.RequireAuth(authService, cfg.Auth.CookieName))
