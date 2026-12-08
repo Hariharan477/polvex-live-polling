@@ -9,18 +9,23 @@
 
 .polvex-auth-wrapper {
   width: 100%;
-  max-width: 62rem;
+  max-width: 64rem;
   display: grid;
   grid-template-columns: 1fr;
   gap: var(--space-8);
-  align-items: center;
+  align-items: stretch;
 }
 
 .polvex-auth-showcase {
   display: none;
   flex-direction: column;
+  justify-content: space-between;
   gap: var(--space-6);
-  padding: var(--space-6);
+  padding: var(--space-8);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(145deg, #e2dbff 0%, #dcd4ff 55%, #ece7ff 100%);
+  border: 1px solid #d0c5ff;
+  box-shadow: var(--shadow-md);
 }
 
 .polvex-auth-brand {
@@ -30,36 +35,86 @@
 }
 
 .polvex-auth-brand__logo {
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 2.375rem;
+  height: 2.375rem;
   display: grid;
   place-items: center;
   border-radius: var(--radius-md);
-  background: linear-gradient(135deg, #6366f1 0%, #38bdf8 100%);
+  background: linear-gradient(
+    135deg,
+    var(--color-accent) 0%,
+    #8e76eb 100%
+  );
   color: #ffffff;
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   font-weight: 800;
+  box-shadow: 0 4px 12px rgba(115, 87, 218, 0.25);
 }
 
 .polvex-auth-brand__name {
   font-size: var(--text-xl);
-  font-weight: 700;
+  font-weight: 800;
   letter-spacing: 0.04em;
   color: var(--color-text-primary);
 }
 
 .polvex-auth-showcase__title {
   font-size: var(--text-3xl);
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.18;
   color: var(--color-text-primary);
 }
 
 .polvex-auth-showcase__copy {
+  margin-top: var(--space-3);
   font-size: var(--text-base);
   color: var(--color-text-secondary);
-  line-height: 1.65;
+  line-height: 1.6;
+}
+
+.polvex-auth-preview-widget {
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow: var(--shadow-sm);
+}
+
+.polvex-auth-preview-widget__label {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--color-text-primary);
+  margin-bottom: var(--space-3);
+}
+
+.polvex-auth-preview-bars {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.polvex-auth-preview-bar {
+  height: 0.625rem;
+  border-radius: var(--radius-full);
+  background-color: var(--color-bg-elevated);
+  overflow: hidden;
+}
+
+.polvex-auth-preview-bar__fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: linear-gradient(
+    90deg,
+    var(--color-accent) 0%,
+    #9f89f0 100%
+  );
+}
+
+.polvex-auth-preview-widget__caption {
+  margin-top: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
 }
 
 .polvex-auth-highlights {
@@ -70,31 +125,40 @@
 
 .polvex-auth-highlights__item {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
-  background-color: rgba(17, 24, 39, 0.7);
-  border: 1px solid var(--color-border-subtle);
+  background-color: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.9);
   font-size: var(--text-sm);
-  color: var(--color-text-secondary);
+  font-weight: 500;
+  color: var(--color-text-primary);
 }
 
 .polvex-auth-highlights__bullet {
-  color: var(--color-accent-hover);
+  width: 1.75rem;
+  height: 1.75rem;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  background-color: var(--color-accent);
+  color: #ffffff;
+  font-size: var(--text-xs);
   font-weight: 700;
+  flex-shrink: 0;
 }
 
 .polvex-auth-card {
   width: 100%;
-  max-width: 28rem;
+  max-width: 28.5rem;
   margin-inline: auto;
   padding: var(--space-8);
   border-radius: var(--radius-lg);
-  background-color: rgba(17, 24, 39, 0.92);
+  background-color: var(--color-bg-surface);
   border: 1px solid var(--color-border-subtle);
   box-shadow: var(--shadow-md);
-  backdrop-filter: blur(14px);
+  align-self: center;
 }
 
 .polvex-auth-card__mobile-brand {
@@ -110,7 +174,7 @@
 
 .polvex-auth-card__title {
   font-size: var(--text-2xl);
-  font-weight: 700;
+  font-weight: 800;
   color: var(--color-text-primary);
 }
 
@@ -129,10 +193,11 @@
 .polvex-auth-alert {
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
-  border: 1px solid rgba(239, 68, 68, 0.4);
+  border: 1px solid var(--color-error-border);
   background-color: var(--color-error-soft);
-  color: #fecaca;
+  color: var(--color-error-text);
   font-size: var(--text-sm);
+  font-weight: 500;
 }
 
 .polvex-auth-submit {
@@ -146,6 +211,7 @@
   gap: var(--space-3);
   margin-block: var(--space-5);
   font-size: var(--text-xs);
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--color-text-muted);
@@ -172,12 +238,13 @@
   border: none;
   background: transparent;
   padding: 0;
-  font-weight: 600;
-  color: var(--color-accent-hover);
+  font-weight: 700;
+  color: var(--color-accent);
   cursor: pointer;
 }
 
 .polvex-auth-link:hover {
+  color: var(--color-accent-hover);
   text-decoration: underline;
 }
 
@@ -197,16 +264,18 @@
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border-subtle);
   background-color: var(--color-bg-surface);
+  box-shadow: var(--shadow-md);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
+  font-weight: 500;
 }
 
 .polvex-auth-loading__spinner {
   width: 2rem;
   height: 2rem;
   border-radius: var(--radius-full);
-  border: 3px solid rgba(99, 102, 241, 0.25);
-  border-top-color: var(--color-accent-hover);
+  border: 3px solid var(--color-accent-light);
+  border-top-color: var(--color-accent);
   animation: polvex-spin 0.8s linear infinite;
 }
 

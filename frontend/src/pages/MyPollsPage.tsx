@@ -134,8 +134,12 @@ export function MyPollsPage({
       )}
 
       {isLoading && !data ? (
-        <Card>
-          <p>Loading your polls...</p>
+        <Card title="Loading your polls..." subtitle="Fetching your latest workspace polls">
+          <div className="polvex-loading-state" aria-busy="true">
+            <div className="polvex-skeleton-line" style={{ width: '70%' }} />
+            <div className="polvex-skeleton-line" style={{ width: '52%' }} />
+            <div className="polvex-skeleton-line" style={{ width: '84%' }} />
+          </div>
         </Card>
       ) : data && data.polls.length === 0 ? (
         <Card>

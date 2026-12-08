@@ -35,10 +35,12 @@ export function AppShell({
     <div className="polvex-shell">
       <Header
         backendState={backendState}
+        activeSection={activeSection}
         isSidebarOpen={isSidebarOpen}
         onToggleSidebar={() => {
           setIsSidebarOpen((prev) => !prev);
         }}
+        onSelectSection={onSelectSection}
         user={user}
         isLoggingOut={isLoggingOut}
         onLogout={onLogout}
@@ -61,7 +63,7 @@ export function AppShell({
           <Container>
             <footer className="polvex-shell__footer">
               <span>POLVEX Real-Time Audience Polling Platform</span>
-              <span>Frontend: React + TypeScript + Vite</span>
+              <span>React + TypeScript · Go + Gin · MongoDB · Redis</span>
             </footer>
           </Container>
         </main>

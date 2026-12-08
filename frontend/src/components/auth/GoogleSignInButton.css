@@ -26,10 +26,10 @@
   padding: 0 var(--space-4);
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border-strong);
-  background-color: var(--color-bg-elevated);
+  background-color: var(--color-bg-surface);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: 600;
   cursor: not-allowed;
 }
 

@@ -36,7 +36,7 @@
 }
 
 .polvex-status-message--error {
-  border-color: rgba(239, 68, 68, 0.35);
+  border-color: var(--color-error-border);
   background-color: var(--color-error-soft);
-  color: #fecaca;
+  color: var(--color-error-text);
 }

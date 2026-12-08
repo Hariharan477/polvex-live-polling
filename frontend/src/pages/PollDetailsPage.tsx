@@ -196,8 +196,12 @@ export function PollDetailsPage({
 
   if (isLoading) {
     return (
-      <Card>
-        <p>Loading poll details...</p>
+      <Card title="Loading poll details..." subtitle="Preparing poll configuration and share settings">
+        <div className="polvex-loading-state" aria-busy="true">
+          <div className="polvex-skeleton-line" style={{ width: '65%' }} />
+          <div className="polvex-skeleton-line" style={{ width: '45%' }} />
+          <div className="polvex-skeleton-line" style={{ width: '80%' }} />
+        </div>
       </Card>
     );
   }

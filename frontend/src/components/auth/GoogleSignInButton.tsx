@@ -139,7 +139,7 @@ export function GoogleSignInButton({
         container.innerHTML = '';
         googleId.renderButton(container, {
           type: 'standard',
-          theme: 'filled_black',
+          theme: 'outline',
           size: 'large',
           text: 'continue_with',
           shape: 'rectangular',

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { SubmitEvent } from 'react';
 import { GoogleSignInButton } from '@/components/auth/GoogleSignInButton';
-import { Badge, Button, FormField } from '@/components/ui';
+import { Button, FormField } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import { ApiError } from '@/services/apiClient';
 import './AuthPages.css';
@@ -78,41 +78,71 @@ export function LoginPage({
     <main className="polvex-auth-layout">
       <div className="polvex-auth-wrapper">
         <section className="polvex-auth-showcase" aria-label="POLVEX overview">
-          <div className="polvex-auth-brand">
-            <span className="polvex-auth-brand__logo" aria-hidden="true">
-              PX
-            </span>
-            <span className="polvex-auth-brand__name">POLVEX</span>
-          </div>
-
           <div>
-            <Badge tone="accent">Real-Time Audience Polling</Badge>
+            <div className="polvex-auth-brand">
+              <span className="polvex-auth-brand__logo" aria-hidden="true">
+                PX
+              </span>
+              <span className="polvex-auth-brand__name">POLVEX</span>
+            </div>
+
+            <h1
+              className="polvex-auth-showcase__title"
+              style={{ marginTop: 'var(--space-6)' }}
+            >
+              Your voice matters.
+            </h1>
+
+            <p className="polvex-auth-showcase__copy">
+              Create polls. Share opinions. Discover results in a clean,
+              focused workspace built for live audiences.
+            </p>
           </div>
 
-          <h1 className="polvex-auth-showcase__title">
-            Engage every room with sub-second live polls.
-          </h1>
-
-          <p className="polvex-auth-showcase__copy">
-            Sign in to your POLVEX presenter workspace to manage live sessions,
-            inspect system diagnostics, and prepare real-time audience events.
-          </p>
+          <div className="polvex-auth-preview-widget" aria-hidden="true">
+            <div className="polvex-auth-preview-widget__label">
+              Poll results
+            </div>
+            <div className="polvex-auth-preview-bars">
+              <div className="polvex-auth-preview-bar">
+                <div
+                  className="polvex-auth-preview-bar__fill"
+                  style={{ width: '82%' }}
+                />
+              </div>
+              <div className="polvex-auth-preview-bar">
+                <div
+                  className="polvex-auth-preview-bar__fill"
+                  style={{ width: '54%', opacity: 0.72 }}
+                />
+              </div>
+              <div className="polvex-auth-preview-bar">
+                <div
+                  className="polvex-auth-preview-bar__fill"
+                  style={{ width: '36%', opacity: 0.48 }}
+                />
+              </div>
+            </div>
+            <div className="polvex-auth-preview-widget__caption">
+              Real-time voting statistics
+            </div>
+          </div>
 
           <ul className="polvex-auth-highlights">
             <li className="polvex-auth-highlights__item">
               <span className="polvex-auth-highlights__bullet" aria-hidden="true">
-                01
+                1
               </span>
               <span>
-                HttpOnly JWT session cookies backed by MongoDB user storage
+                HttpOnly JWT sessions backed by MongoDB &amp; Redis revocation
               </span>
             </li>
             <li className="polvex-auth-highlights__item">
               <span className="polvex-auth-highlights__bullet" aria-hidden="true">
-                02
+                2
               </span>
               <span>
-                Strict origin verification and CSRF protection on mutations
+                Unguessable share links with anonymous voter protection
               </span>
             </li>
           </ul>
