@@ -8,11 +8,13 @@ function trimTrailingSlash(url: string): string {
 export interface AppEnvironment {
   readonly apiBaseUrl: string;
   readonly wsBaseUrl: string;
+  readonly googleClientId: string | null;
 }
 
 export function getAppEnvironment(): AppEnvironment {
   const rawApiUrl = import.meta.env.VITE_API_BASE_URL?.trim();
   const rawWsUrl = import.meta.env.VITE_WS_BASE_URL?.trim();
+  const rawGoogleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim();
 
   return {
     apiBaseUrl: trimTrailingSlash(
@@ -21,5 +23,9 @@ export function getAppEnvironment(): AppEnvironment {
     wsBaseUrl: trimTrailingSlash(
       rawWsUrl && rawWsUrl.length > 0 ? rawWsUrl : DEFAULT_WS_BASE_URL,
     ),
+    googleClientId:
+      rawGoogleClientId && rawGoogleClientId.length > 0
+        ? rawGoogleClientId
+        : null,
   };
 }

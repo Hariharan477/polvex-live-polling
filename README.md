@@ -135,6 +135,7 @@ go run ./cmd/server
 - **Authentication**:
   - `POST /api/v1/auth/register` — Creates user account with bcrypt password hashing and issues HttpOnly JWT + CSRF cookies.
   - `POST /api/v1/auth/login` — Authenticates credentials and issues HttpOnly JWT + CSRF cookies.
+  - `POST /api/v1/auth/google` — Verifies Google Identity Services ID tokens (`GOOGLE_CLIENT_ID`) and establishes a POLVEX HttpOnly session.
   - `POST /api/v1/auth/logout` — Clears session cookies (CSRF-protected).
   - `GET /api/v1/auth/me` — Returns current authenticated user profile (`401` when unauthenticated).
 

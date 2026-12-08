@@ -77,6 +77,7 @@ type AuthSettings struct {
 	CookieSameSite http.SameSite
 	CookieDomain   string
 	BcryptCost     int
+	GoogleClientID string
 }
 
 // Config holds validated application configuration loaded from environment variables.
@@ -228,6 +229,7 @@ func loadAuthSettings(appEnv string) (AuthSettings, error) {
 		CookieSameSite: sameSite,
 		CookieDomain:   strings.TrimSpace(getEnv("AUTH_COOKIE_DOMAIN", "")),
 		BcryptCost:     bcryptCost,
+		GoogleClientID: strings.TrimSpace(getEnv("GOOGLE_CLIENT_ID", "")),
 	}, nil
 }
 

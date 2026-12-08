@@ -15,12 +15,14 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-func TestUserModelDoesNotSerializePasswordHash(t *testing.T) {
+func TestUserModelDoesNotSerializeSensitiveFields(t *testing.T) {
 	u := &models.User{
 		ID:           bson.NewObjectID(),
 		FullName:     "Ada Lovelace",
 		Email:        "ada@example.com",
 		PasswordHash: "$2a$12$secretbcryptvalue",
+		AuthProvider: models.AuthProviderGoogle,
+		GoogleSub:    "google-sub-secret-id",
 		CreatedAt:    time.Now().UTC(),
 		UpdatedAt:    time.Now().UTC(),
 	}
@@ -29,8 +31,8 @@ func TestUserModelDoesNotSerializePasswordHash(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal User failed: %v", err)
 	}
-	if strings.Contains(string(raw), "secretbcryptvalue") {
-		t.Fatalf("User JSON must never contain passwordHash: %s", string(raw))
+	if strings.Contains(string(raw), "secretbcryptvalue") || strings.Contains(string(raw), "google-sub-secret-id") {
+		t.Fatalf("User JSON must never contain sensitive fields: %s", string(raw))
 	}
 
 	resp := u.ToResponse()
@@ -38,10 +40,10 @@ func TestUserModelDoesNotSerializePasswordHash(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal UserResponse failed: %v", err)
 	}
-	if strings.Contains(string(respRaw), "secretbcryptvalue") || strings.Contains(string(respRaw), "passwordHash") {
-		t.Fatalf("UserResponse JSON must never contain passwordHash: %s", string(respRaw))
+	if strings.Contains(string(respRaw), "secretbcryptvalue") || strings.Contains(string(respRaw), "googleSub") {
+		t.Fatalf("UserResponse JSON must never contain passwordHash or googleSub: %s", string(respRaw))
 	}
-	if resp.Email != "ada@example.com" || resp.ID == "" {
+	if resp.Email != "ada@example.com" || resp.AuthProvider != models.AuthProviderGoogle || resp.ID == "" {
 		t.Errorf("unexpected UserResponse: %+v", resp)
 	}
 }
@@ -83,16 +85,28 @@ func TestMongoUserRepositoryIntegration(t *testing.T) {
 		t.Fatalf("EnsureIndexes failed: %v", err)
 	}
 
+	// Multiple local users without googleSub must be permitted by partial unique index.
 	u := &models.User{
 		FullName:     "Grace Hopper",
 		Email:        "  GRACE.Hopper@Example.COM ",
 		PasswordHash: "$2a$10$hashedpasswordplaceholder",
+		AuthProvider: models.AuthProviderLocal,
 	}
 	if err := repo.Create(ctx, u); err != nil {
 		t.Fatalf("Create failed: %v", err)
 	}
 	if u.Email != "grace.hopper@example.com" {
 		t.Errorf("expected normalized email, got %q", u.Email)
+	}
+
+	localTwo := &models.User{
+		FullName:     "Local Two",
+		Email:        "local2@example.com",
+		PasswordHash: "$2a$10$hashedpasswordplaceholder",
+		AuthProvider: models.AuthProviderLocal,
+	}
+	if err := repo.Create(ctx, localTwo); err != nil {
+		t.Fatalf("Create second local user failed (partial googleSub index check): %v", err)
 	}
 
 	dup := &models.User{
@@ -102,6 +116,34 @@ func TestMongoUserRepositoryIntegration(t *testing.T) {
 	}
 	if err := repo.Create(ctx, dup); !errors.Is(err, ErrDuplicateEmail) {
 		t.Fatalf("expected ErrDuplicateEmail, got %v", err)
+	}
+
+	googleUser := &models.User{
+		FullName:     "Google User",
+		Email:        "googleuser@example.com",
+		AuthProvider: models.AuthProviderGoogle,
+		GoogleSub:    "112233445566778899",
+	}
+	if err := repo.Create(ctx, googleUser); err != nil {
+		t.Fatalf("Create google user failed: %v", err)
+	}
+
+	foundBySub, err := repo.FindByGoogleSub(ctx, "112233445566778899")
+	if err != nil {
+		t.Fatalf("FindByGoogleSub failed: %v", err)
+	}
+	if foundBySub.ID != googleUser.ID {
+		t.Errorf("expected ID %s, got %s", googleUser.ID.Hex(), foundBySub.ID.Hex())
+	}
+
+	dupSub := &models.User{
+		FullName:     "Dup Sub",
+		Email:        "otheremail@example.com",
+		AuthProvider: models.AuthProviderGoogle,
+		GoogleSub:    "112233445566778899",
+	}
+	if err := repo.Create(ctx, dupSub); !errors.Is(err, ErrDuplicateGoogleSub) {
+		t.Fatalf("expected ErrDuplicateGoogleSub, got %v", err)
 	}
 
 	foundByEmail, err := repo.FindByEmail(ctx, "GRACE.HOPPER@example.com")

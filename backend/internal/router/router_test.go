@@ -60,6 +60,15 @@ func (s *stubRepo) FindByEmail(_ context.Context, email string) (*models.User, e
 	}
 	return nil, repository.ErrUserNotFound
 }
+func (s *stubRepo) FindByGoogleSub(_ context.Context, googleSub string) (*models.User, error) {
+	for _, u := range s.users {
+		if u.GoogleSub != "" && u.GoogleSub == googleSub {
+			copyUser := *u
+			return &copyUser, nil
+		}
+	}
+	return nil, repository.ErrUserNotFound
+}
 func (s *stubRepo) FindByID(_ context.Context, id string) (*models.User, error) {
 	u, ok := s.users[id]
 	if !ok {

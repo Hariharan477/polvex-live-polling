@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { SubmitEvent } from 'react';
+import { GoogleSignInButton } from '@/components/auth/GoogleSignInButton';
 import { Badge, Button, FormField } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import { ApiError } from '@/services/apiClient';
@@ -195,6 +196,18 @@ export function LoginPage({
               {isSubmitting ? 'Signing in...' : 'Sign in'}
             </Button>
           </form>
+
+          <div className="polvex-auth-divider" aria-hidden="true">
+            <span>or</span>
+          </div>
+
+          <GoogleSignInButton
+            disabled={isSubmitting}
+            onSuccess={onAuthenticated}
+            onError={(message) => {
+              setServerError(message);
+            }}
+          />
 
           <footer className="polvex-auth-card__footer">
             New to POLVEX?{' '}

@@ -67,7 +67,8 @@ func run() error {
 	)
 	healthHandler := handlers.NewHealthHandler(healthService)
 
-	authService := services.NewAuthService(userRepo, cfg.Auth)
+	googleVerifier := services.NewJWKSGoogleTokenVerifier()
+	authService := services.NewAuthServiceWithGoogle(userRepo, cfg.Auth, googleVerifier)
 	authHandler := handlers.NewAuthHandler(authService, cfg.Auth)
 
 	engine := router.NewRouter(cfg, healthHandler, authHandler, authService)

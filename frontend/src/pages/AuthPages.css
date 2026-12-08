@@ -140,6 +140,25 @@
   margin-top: var(--space-2);
 }
 
+.polvex-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-block: var(--space-5);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-text-muted);
+}
+
+.polvex-auth-divider::before,
+.polvex-auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background-color: var(--color-border-subtle);
+}
+
 .polvex-auth-card__footer {
   margin-top: var(--space-6);
   padding-top: var(--space-5);

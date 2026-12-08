@@ -11,6 +11,7 @@ import { ApiError } from '@/services/apiClient';
 import {
   fetchCurrentUser,
   loginUser,
+  loginWithGoogle as loginWithGoogleService,
   logoutUser,
   registerUser,
 } from '@/services/authService';
@@ -67,6 +68,16 @@ export function AuthProvider({ children }: AuthProviderProps) {
     return loggedInUser;
   }, []);
 
+  const loginWithGoogle = useCallback(
+    async (idToken: string): Promise<AuthUser> => {
+      const googleUser = await loginWithGoogleService(idToken);
+      setUser(googleUser);
+      setStatus('authenticated');
+      return googleUser;
+    },
+    [],
+  );
+
   const register = useCallback(
     async (payload: RegisterPayload): Promise<AuthUser> => {
       const registeredUser = await registerUser(payload);
@@ -96,11 +107,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
       user,
       isAuthenticated: status === 'authenticated' && user !== null,
       login,
+      loginWithGoogle,
       register,
       logout,
       refreshSession,
     }),
-    [status, user, login, register, logout, refreshSession],
+    [status, user, login, loginWithGoogle, register, logout, refreshSession],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

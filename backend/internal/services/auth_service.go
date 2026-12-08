@@ -23,12 +23,16 @@ var (
 	ErrValidation = errors.New("validation error")
 	// ErrEmailAlreadyExists indicates duplicate email registration.
 	ErrEmailAlreadyExists = errors.New("an account with this email already exists")
+	// ErrAccountConflict indicates an existing account uses a different authentication provider.
+	ErrAccountConflict = errors.New("an account with this email already exists; please sign in with your email and password")
 	// ErrInvalidCredentials indicates failed login with a generic message.
 	ErrInvalidCredentials = errors.New("invalid email or password")
 	// ErrInvalidToken indicates a missing, malformed, or expired JWT.
 	ErrInvalidToken = errors.New("invalid or expired authentication token")
 	// ErrUserNotFound indicates the authenticated user record no longer exists.
 	ErrUserNotFound = errors.New("user not found")
+	// ErrGoogleAuthNotConfigured indicates GOOGLE_CLIENT_ID is not configured on the backend.
+	ErrGoogleAuthNotConfigured = errors.New("google sign-in is not configured")
 )
 
 // ValidationError wraps a user-facing validation message.
@@ -50,18 +54,20 @@ type TokenClaims struct {
 	jwt.RegisteredClaims
 }
 
-// AuthService manages user registration, login, and JWT verification.
+// AuthService manages user registration, login, Google Sign-In, and JWT verification.
 type AuthService interface {
 	Register(ctx context.Context, req models.RegisterRequest) (*models.User, string, error)
 	Login(ctx context.Context, req models.LoginRequest) (*models.User, string, error)
+	LoginWithGoogle(ctx context.Context, idToken string) (*models.User, string, error)
 	GetUserByID(ctx context.Context, userID string) (*models.User, error)
 	VerifyAccessToken(tokenString string) (*TokenClaims, error)
 }
 
 type authService struct {
-	repo repository.UserRepository
-	cfg  config.AuthSettings
-	now  func() time.Time
+	repo           repository.UserRepository
+	cfg            config.AuthSettings
+	googleVerifier GoogleTokenVerifier
+	now            func() time.Time
 }
 
 // NewAuthService constructs an AuthService backed by UserRepository and AuthSettings.
@@ -70,6 +76,20 @@ func NewAuthService(repo repository.UserRepository, cfg config.AuthSettings) Aut
 		repo: repo,
 		cfg:  cfg,
 		now:  func() time.Time { return time.Now().UTC() },
+	}
+}
+
+// NewAuthServiceWithGoogle constructs an AuthService with Google ID token verification support.
+func NewAuthServiceWithGoogle(
+	repo repository.UserRepository,
+	cfg config.AuthSettings,
+	googleVerifier GoogleTokenVerifier,
+) AuthService {
+	return &authService{
+		repo:           repo,
+		cfg:            cfg,
+		googleVerifier: googleVerifier,
+		now:            func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -97,6 +117,7 @@ func (s *authService) Register(ctx context.Context, req models.RegisterRequest) 
 		FullName:     fullName,
 		Email:        email,
 		PasswordHash: string(hashBytes),
+		AuthProvider: models.AuthProviderLocal,
 	}
 
 	if err := s.repo.Create(ctx, user); err != nil {
@@ -128,6 +149,10 @@ func (s *authService) Login(ctx context.Context, req models.LoginRequest) (*mode
 		return nil, "", fmt.Errorf("failed to query user: %w", err)
 	}
 
+	if user.PasswordHash == "" {
+		return nil, "", ErrInvalidCredentials
+	}
+
 	if cmpErr := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); cmpErr != nil {
 		return nil, "", ErrInvalidCredentials
 	}
@@ -138,6 +163,95 @@ func (s *authService) Login(ctx context.Context, req models.LoginRequest) (*mode
 	}
 
 	return user, token, nil
+}
+
+func (s *authService) LoginWithGoogle(ctx context.Context, idToken string) (*models.User, string, error) {
+	if strings.TrimSpace(s.cfg.GoogleClientID) == "" || s.googleVerifier == nil {
+		return nil, "", ErrGoogleAuthNotConfigured
+	}
+
+	if strings.TrimSpace(idToken) == "" {
+		return nil, "", &ValidationError{Message: "Google ID token is required"}
+	}
+
+	claims, err := s.googleVerifier.Verify(ctx, idToken, s.cfg.GoogleClientID)
+	if err != nil {
+		if errors.Is(err, ErrGoogleEmailNotVerified) {
+			return nil, "", ErrGoogleEmailNotVerified
+		}
+		return nil, "", ErrInvalidToken
+	}
+
+	email := models.NormalizeEmail(claims.Email)
+	if !isValidEmail(email) {
+		return nil, "", ErrInvalidToken
+	}
+
+	// Look up primarily by Google's immutable `sub` identifier.
+	user, err := s.repo.FindByGoogleSub(ctx, claims.Sub)
+	if err == nil {
+		token, tokenErr := s.issueAccessToken(user)
+		if tokenErr != nil {
+			return nil, "", fmt.Errorf("failed to issue access token: %w", tokenErr)
+		}
+		return user, token, nil
+	}
+	if !errors.Is(err, repository.ErrUserNotFound) {
+		return nil, "", fmt.Errorf("failed to query user by google sub: %w", err)
+	}
+
+	// Do not silently link accounts by email alone.
+	existingByEmail, emailErr := s.repo.FindByEmail(ctx, email)
+	if emailErr == nil && existingByEmail != nil {
+		return nil, "", ErrAccountConflict
+	}
+	if emailErr != nil && !errors.Is(emailErr, repository.ErrUserNotFound) {
+		return nil, "", fmt.Errorf("failed to query user by email: %w", emailErr)
+	}
+
+	fullName := strings.TrimSpace(claims.Name)
+	if len(fullName) < 2 {
+		localPart, _, _ := strings.Cut(email, "@")
+		fullName = localPart
+		if len(fullName) < 2 {
+			fullName = "POLVEX User"
+		}
+	}
+	if len(fullName) > 80 {
+		fullName = fullName[:80]
+	}
+
+	newUser := &models.User{
+		FullName:     fullName,
+		Email:        email,
+		AuthProvider: models.AuthProviderGoogle,
+		GoogleSub:    claims.Sub,
+	}
+
+	if createErr := s.repo.Create(ctx, newUser); createErr != nil {
+		if errors.Is(createErr, repository.ErrDuplicateGoogleSub) {
+			// Concurrent Google registration with same sub; retry lookup by sub.
+			retryUser, retryErr := s.repo.FindByGoogleSub(ctx, claims.Sub)
+			if retryErr == nil {
+				token, tokenErr := s.issueAccessToken(retryUser)
+				if tokenErr != nil {
+					return nil, "", fmt.Errorf("failed to issue access token: %w", tokenErr)
+				}
+				return retryUser, token, nil
+			}
+		}
+		if errors.Is(createErr, repository.ErrDuplicateEmail) {
+			return nil, "", ErrAccountConflict
+		}
+		return nil, "", fmt.Errorf("failed to create google user: %w", createErr)
+	}
+
+	token, err := s.issueAccessToken(newUser)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to issue access token: %w", err)
+	}
+
+	return newUser, token, nil
 }
 
 func (s *authService) GetUserByID(ctx context.Context, userID string) (*models.User, error) {

@@ -19,6 +19,11 @@ export async function loginUser(payload: LoginPayload): Promise<AuthUser> {
   return response.user;
 }
 
+export async function loginWithGoogle(idToken: string): Promise<AuthUser> {
+  const response = await apiPost<AuthResponse>('/auth/google', { idToken });
+  return response.user;
+}
+
 export async function logoutUser(): Promise<MessageResponse> {
   return apiPost<MessageResponse>('/auth/logout');
 }

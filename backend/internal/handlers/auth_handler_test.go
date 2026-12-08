@@ -36,9 +36,15 @@ func (s *stubUserRepo) Create(_ context.Context, user *models.User) error {
 		if existing.Email == norm {
 			return repository.ErrDuplicateEmail
 		}
+		if user.GoogleSub != "" && existing.GoogleSub == user.GoogleSub {
+			return repository.ErrDuplicateGoogleSub
+		}
 	}
 	if user.ID.IsZero() {
 		user.ID = bson.NewObjectID()
+	}
+	if user.AuthProvider == "" {
+		user.AuthProvider = models.AuthProviderLocal
 	}
 	now := time.Now().UTC()
 	user.Email = norm
@@ -60,6 +66,16 @@ func (s *stubUserRepo) FindByEmail(_ context.Context, email string) (*models.Use
 	return nil, repository.ErrUserNotFound
 }
 
+func (s *stubUserRepo) FindByGoogleSub(_ context.Context, googleSub string) (*models.User, error) {
+	for _, u := range s.users {
+		if u.GoogleSub != "" && u.GoogleSub == googleSub {
+			copyUser := *u
+			return &copyUser, nil
+		}
+	}
+	return nil, repository.ErrUserNotFound
+}
+
 func (s *stubUserRepo) FindByID(_ context.Context, id string) (*models.User, error) {
 	u, ok := s.users[id]
 	if !ok {
@@ -67,6 +83,14 @@ func (s *stubUserRepo) FindByID(_ context.Context, id string) (*models.User, err
 	}
 	copyUser := *u
 	return &copyUser, nil
+}
+
+type stubGoogleVerifier struct {
+	verifyFn func(ctx context.Context, rawIDToken, expectedAudience string) (*services.GoogleClaims, error)
+}
+
+func (s stubGoogleVerifier) Verify(ctx context.Context, rawIDToken, expectedAudience string) (*services.GoogleClaims, error) {
+	return s.verifyFn(ctx, rawIDToken, expectedAudience)
 }
 
 func testAuthSettings() config.AuthSettings {
@@ -79,6 +103,7 @@ func testAuthSettings() config.AuthSettings {
 		CookieSecure:   false,
 		CookieSameSite: http.SameSiteLaxMode,
 		BcryptCost:     bcrypt.MinCost,
+		GoogleClientID: "test-google-client-id.apps.googleusercontent.com",
 	}
 }
 
@@ -198,5 +223,122 @@ func TestAuthHandlersFlow(t *testing.T) {
 		if ck.Name == authCfg.CookieName && ck.MaxAge >= 0 {
 			t.Errorf("expected auth cookie to be cleared (MaxAge < 0), got %+v", ck)
 		}
+	}
+}
+
+func TestGoogleAuthHandlerFlow(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	repo := newStubUserRepo()
+	authCfg := testAuthSettings()
+	verifier := stubGoogleVerifier{
+		verifyFn: func(_ context.Context, rawIDToken, _ string) (*services.GoogleClaims, error) {
+			switch rawIDToken {
+			case "valid-new-user":
+				return &services.GoogleClaims{
+					Sub:           "sub-12345",
+					Email:         "google.user@example.com",
+					EmailVerified: true,
+					Name:          "Google User",
+				}, nil
+			case "conflict-local-email":
+				return &services.GoogleClaims{
+					Sub:           "sub-conflict",
+					Email:         "existing.local@example.com",
+					EmailVerified: true,
+					Name:          "Existing Local",
+				}, nil
+			case "unverified-email":
+				return nil, services.ErrGoogleEmailNotVerified
+			default:
+				return nil, services.ErrInvalidToken
+			}
+		},
+	}
+
+	authSvc := services.NewAuthServiceWithGoogle(repo, authCfg, verifier)
+	handler := NewAuthHandler(authSvc, authCfg)
+
+	engine := gin.New()
+	engine.Use(middleware.CSRFProtection([]string{"http://localhost:5173"}, authCfg.CookieName, authCfg.CSRFCookieName))
+	engine.POST("/api/v1/auth/register", handler.Register)
+	engine.POST("/api/v1/auth/google", handler.GoogleLogin)
+	engine.GET("/api/v1/auth/me", middleware.RequireAuth(authSvc, authCfg.CookieName), handler.Me)
+
+	// 1. New Google user registration sets HttpOnly JWT cookie and CSRF cookie
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/google", bytes.NewReader([]byte(`{"idToken":"valid-new-user"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://localhost:5173")
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	var resp models.AuthResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if resp.User.AuthProvider != models.AuthProviderGoogle || resp.User.Email != "google.user@example.com" {
+		t.Errorf("unexpected Google AuthResponse: %+v", resp.User)
+	}
+
+	var authCookie *http.Cookie
+	for _, ck := range rec.Result().Cookies() {
+		if ck.Name == authCfg.CookieName {
+			authCookie = ck
+		}
+	}
+	if authCookie == nil || !authCookie.HttpOnly || authCookie.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("expected secure HttpOnly Lax cookie, got %+v", authCookie)
+	}
+
+	// Session cookie works on /api/v1/auth/me
+	meReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	meReq.AddCookie(authCookie)
+	meRec := httptest.NewRecorder()
+	engine.ServeHTTP(meRec, meReq)
+	if meRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /me with Google session cookie, got %d", meRec.Code)
+	}
+
+	// 2. Invalid ID token returns 401
+	badReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/google", bytes.NewReader([]byte(`{"idToken":"tampered-token"}`)))
+	badReq.Header.Set("Content-Type", "application/json")
+	badReq.Header.Set("Origin", "http://localhost:5173")
+	badRec := httptest.NewRecorder()
+	engine.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for invalid token, got %d", badRec.Code)
+	}
+
+	// 3. Unverified Google email returns 401
+	unvReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/google", bytes.NewReader([]byte(`{"idToken":"unverified-email"}`)))
+	unvReq.Header.Set("Content-Type", "application/json")
+	unvReq.Header.Set("Origin", "http://localhost:5173")
+	unvRec := httptest.NewRecorder()
+	engine.ServeHTTP(unvRec, unvReq)
+	if unvRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unverified email, got %d", unvRec.Code)
+	}
+
+	// 4. Existing local account conflict returns 409 (no silent linking)
+	localReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewReader([]byte(`{"fullName":"Existing Local","email":"existing.local@example.com","password":"Password123"}`)))
+	localReq.Header.Set("Content-Type", "application/json")
+	localReq.Header.Set("Origin", "http://localhost:5173")
+	localRec := httptest.NewRecorder()
+	engine.ServeHTTP(localRec, localReq)
+	if localRec.Code != http.StatusCreated {
+		t.Fatalf("local register failed: %d", localRec.Code)
+	}
+
+	conflictReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/google", bytes.NewReader([]byte(`{"idToken":"conflict-local-email"}`)))
+	conflictReq.Header.Set("Content-Type", "application/json")
+	conflictReq.Header.Set("Origin", "http://localhost:5173")
+	conflictRec := httptest.NewRecorder()
+	engine.ServeHTTP(conflictRec, conflictReq)
+	if conflictRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict for existing local account, got %d (%s)", conflictRec.Code, conflictRec.Body.String())
 	}
 }

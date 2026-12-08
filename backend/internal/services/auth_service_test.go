@@ -32,9 +32,15 @@ func (m *memoryUserRepo) Create(_ context.Context, user *models.User) error {
 		if existing.Email == norm {
 			return repository.ErrDuplicateEmail
 		}
+		if user.GoogleSub != "" && existing.GoogleSub == user.GoogleSub {
+			return repository.ErrDuplicateGoogleSub
+		}
 	}
 	if user.ID.IsZero() {
 		user.ID = bson.NewObjectID()
+	}
+	if user.AuthProvider == "" {
+		user.AuthProvider = models.AuthProviderLocal
 	}
 	now := time.Now().UTC()
 	user.Email = norm
@@ -56,6 +62,16 @@ func (m *memoryUserRepo) FindByEmail(_ context.Context, email string) (*models.U
 	return nil, repository.ErrUserNotFound
 }
 
+func (m *memoryUserRepo) FindByGoogleSub(_ context.Context, googleSub string) (*models.User, error) {
+	for _, u := range m.users {
+		if u.GoogleSub != "" && u.GoogleSub == googleSub {
+			copyUser := *u
+			return &copyUser, nil
+		}
+	}
+	return nil, repository.ErrUserNotFound
+}
+
 func (m *memoryUserRepo) FindByID(_ context.Context, id string) (*models.User, error) {
 	u, ok := m.users[id]
 	if !ok {
@@ -65,12 +81,28 @@ func (m *memoryUserRepo) FindByID(_ context.Context, id string) (*models.User, e
 	return &copyUser, nil
 }
 
+type stubGoogleVerifier struct {
+	claims *GoogleClaims
+	err    error
+}
+
+func (s stubGoogleVerifier) Verify(_ context.Context, _, expectedAudience string) (*GoogleClaims, error) {
+	if expectedAudience == "" {
+		return nil, ErrInvalidToken
+	}
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.claims, nil
+}
+
 func testAuthConfig() config.AuthSettings {
 	return config.AuthSettings{
 		JWTSecret:      "0123456789abcdef0123456789abcdef",
 		JWTIssuer:      "polvex-api-test",
 		AccessTokenTTL: 15 * time.Minute,
 		BcryptCost:     bcrypt.MinCost,
+		GoogleClientID: "test-google-client-id.apps.googleusercontent.com",
 	}
 }
 
@@ -201,4 +233,93 @@ func TestAuthServiceJWTVerificationAndExpiry(t *testing.T) {
 	if _, err := svc.VerifyAccessToken(token); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("expected ErrInvalidToken for expired token, got %v", err)
 	}
+}
+
+func TestAuthServiceGoogleSignInLifecycleAndConflictProtection(t *testing.T) {
+	t.Run("new Google user creation and repeat login by sub", func(t *testing.T) {
+		repo := newMemoryUserRepo()
+		verifier := stubGoogleVerifier{
+			claims: &GoogleClaims{
+				Sub:           "google-sub-001",
+				Email:         "Ada.Google@Example.com",
+				EmailVerified: true,
+				Name:          "Ada Google",
+			},
+		}
+		svc := NewAuthServiceWithGoogle(repo, testAuthConfig(), verifier)
+
+		createdUser, token, err := svc.LoginWithGoogle(context.Background(), "valid-id-token")
+		if err != nil {
+			t.Fatalf("expected Google registration to succeed, got %v", err)
+		}
+		if createdUser.AuthProvider != models.AuthProviderGoogle || createdUser.GoogleSub != "google-sub-001" {
+			t.Errorf("unexpected Google user: %+v", createdUser)
+		}
+		if createdUser.PasswordHash != "" {
+			t.Fatal("Google user must not have a password hash")
+		}
+		if token == "" {
+			t.Fatal("expected POLVEX JWT token")
+		}
+
+		// Repeat sign-in finds the same user by Google sub.
+		repeatUser, _, err := svc.LoginWithGoogle(context.Background(), "valid-id-token")
+		if err != nil {
+			t.Fatalf("expected repeat Google sign-in to succeed, got %v", err)
+		}
+		if repeatUser.ID != createdUser.ID {
+			t.Errorf("expected same user ID %s, got %s", createdUser.ID.Hex(), repeatUser.ID.Hex())
+		}
+	})
+
+	t.Run("does not silently link existing email/password account", func(t *testing.T) {
+		repo := newMemoryUserRepo()
+		verifier := stubGoogleVerifier{
+			claims: &GoogleClaims{
+				Sub:           "google-sub-conflict",
+				Email:         "grace@example.com",
+				EmailVerified: true,
+				Name:          "Grace Hopper",
+			},
+		}
+		svc := NewAuthServiceWithGoogle(repo, testAuthConfig(), verifier)
+
+		_, _, err := svc.Register(context.Background(), models.RegisterRequest{
+			FullName: "Grace Hopper",
+			Email:    "grace@example.com",
+			Password: "Password123",
+		})
+		if err != nil {
+			t.Fatalf("local register failed: %v", err)
+		}
+
+		_, _, googleErr := svc.LoginWithGoogle(context.Background(), "valid-id-token")
+		if !errors.Is(googleErr, ErrAccountConflict) {
+			t.Fatalf("expected ErrAccountConflict when email matches existing local account, got %v", googleErr)
+		}
+	})
+
+	t.Run("Google-only user cannot authenticate via local password login", func(t *testing.T) {
+		repo := newMemoryUserRepo()
+		verifier := stubGoogleVerifier{
+			claims: &GoogleClaims{
+				Sub:           "google-sub-only",
+				Email:         "googleonly@example.com",
+				EmailVerified: true,
+				Name:          "Google Only",
+			},
+		}
+		svc := NewAuthServiceWithGoogle(repo, testAuthConfig(), verifier)
+
+		if _, _, err := svc.LoginWithGoogle(context.Background(), "valid-id-token"); err != nil {
+			t.Fatalf("Google sign-in failed: %v", err)
+		}
+
+		if _, _, loginErr := svc.Login(context.Background(), models.LoginRequest{
+			Email:    "googleonly@example.com",
+			Password: "AnyPassword123",
+		}); !errors.Is(loginErr, ErrInvalidCredentials) {
+			t.Fatalf("expected ErrInvalidCredentials for password login on Google-only account, got %v", loginErr)
+		}
+	})
 }

@@ -2,6 +2,7 @@ export interface AuthUser {
   readonly id: string;
   readonly fullName: string;
   readonly email: string;
+  readonly authProvider: 'local' | 'google';
   readonly createdAt: string;
   readonly updatedAt: string;
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/models"
@@ -19,6 +20,8 @@ var (
 	ErrUserNotFound = errors.New("user not found")
 	// ErrDuplicateEmail indicates a unique email constraint violation.
 	ErrDuplicateEmail = errors.New("email already exists")
+	// ErrDuplicateGoogleSub indicates a unique Google subject constraint violation.
+	ErrDuplicateGoogleSub = errors.New("google account already exists")
 )
 
 // UserRepository defines persistence operations for User entities.
@@ -26,6 +29,7 @@ type UserRepository interface {
 	EnsureIndexes(ctx context.Context) error
 	Create(ctx context.Context, user *models.User) error
 	FindByEmail(ctx context.Context, email string) (*models.User, error)
+	FindByGoogleSub(ctx context.Context, googleSub string) (*models.User, error)
 	FindByID(ctx context.Context, id string) (*models.User, error)
 }
 
@@ -41,14 +45,26 @@ func NewMongoUserRepository(db *mongo.Database) UserRepository {
 }
 
 func (r *mongoUserRepository) EnsureIndexes(ctx context.Context) error {
-	indexModel := mongo.IndexModel{
-		Keys: bson.D{{Key: "email", Value: 1}},
-		Options: options.Index().
-			SetUnique(true).
-			SetName("idx_users_email_unique"),
+	indexes := []mongo.IndexModel{
+		{
+			Keys: bson.D{{Key: "email", Value: 1}},
+			Options: options.Index().
+				SetUnique(true).
+				SetName("idx_users_email_unique"),
+		},
+		{
+			Keys: bson.D{{Key: "googleSub", Value: 1}},
+			Options: options.Index().
+				SetUnique(true).
+				SetName("idx_users_google_sub_unique").
+				SetPartialFilterExpression(bson.D{
+					{Key: "googleSub", Value: bson.D{{Key: "$type", Value: "string"}}},
+				}),
+		},
 	}
-	if _, err := r.collection.Indexes().CreateOne(ctx, indexModel); err != nil {
-		return fmt.Errorf("failed to create unique email index: %w", err)
+
+	if _, err := r.collection.Indexes().CreateMany(ctx, indexes); err != nil {
+		return fmt.Errorf("failed to create user indexes: %w", err)
 	}
 	return nil
 }
@@ -60,6 +76,10 @@ func (r *mongoUserRepository) Create(ctx context.Context, user *models.User) err
 
 	now := time.Now().UTC()
 	user.Email = models.NormalizeEmail(user.Email)
+	user.GoogleSub = strings.TrimSpace(user.GoogleSub)
+	if user.AuthProvider == "" {
+		user.AuthProvider = models.AuthProviderLocal
+	}
 	if user.ID.IsZero() {
 		user.ID = bson.NewObjectID()
 	}
@@ -70,6 +90,9 @@ func (r *mongoUserRepository) Create(ctx context.Context, user *models.User) err
 
 	if _, err := r.collection.InsertOne(ctx, user); err != nil {
 		if mongo.IsDuplicateKeyError(err) {
+			if strings.Contains(err.Error(), "googleSub") {
+				return ErrDuplicateGoogleSub
+			}
 			return ErrDuplicateEmail
 		}
 		return fmt.Errorf("failed to insert user: %w", err)
@@ -86,6 +109,22 @@ func (r *mongoUserRepository) FindByEmail(ctx context.Context, email string) (*m
 			return nil, ErrUserNotFound
 		}
 		return nil, fmt.Errorf("failed to find user by email: %w", err)
+	}
+	return &user, nil
+}
+
+func (r *mongoUserRepository) FindByGoogleSub(ctx context.Context, googleSub string) (*models.User, error) {
+	trimmed := strings.TrimSpace(googleSub)
+	if trimmed == "" {
+		return nil, ErrUserNotFound
+	}
+	var user models.User
+	err := r.collection.FindOne(ctx, bson.D{{Key: "googleSub", Value: trimmed}}).Decode(&user)
+	if err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return nil, ErrUserNotFound
+		}
+		return nil, fmt.Errorf("failed to find user by google sub: %w", err)
 	}
 	return &user, nil
 }

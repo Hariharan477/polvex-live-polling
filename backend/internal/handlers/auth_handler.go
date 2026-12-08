@@ -91,6 +91,38 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	})
 }
 
+// GoogleLogin handles POST /api/v1/auth/google.
+func (h *AuthHandler) GoogleLogin(c *gin.Context) {
+	var req models.GoogleLoginRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse{
+			Error:      "invalid_request",
+			Message:    "Invalid JSON request payload",
+			StatusCode: http.StatusBadRequest,
+		})
+		return
+	}
+
+	user, token, err := h.authService.LoginWithGoogle(c.Request.Context(), req.IDToken)
+	if err != nil {
+		h.writeAuthError(c, err)
+		return
+	}
+
+	if err := h.setSessionCookies(c, token); err != nil {
+		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
+			Error:      "internal_server_error",
+			Message:    "Unable to initialize authentication session",
+			StatusCode: http.StatusInternalServerError,
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, models.AuthResponse{
+		User: user.ToResponse(),
+	})
+}
+
 // Logout handles POST /api/v1/auth/logout.
 func (h *AuthHandler) Logout(c *gin.Context) {
 	h.clearCookie(c, h.authCfg.CookieName, true)
@@ -162,11 +194,47 @@ func (h *AuthHandler) writeAuthError(c *gin.Context, err error) {
 		return
 	}
 
+	if errors.Is(err, services.ErrAccountConflict) {
+		c.JSON(http.StatusConflict, models.ErrorResponse{
+			Error:      "account_conflict",
+			Message:    "An account with this email already exists. Please sign in with your email and password.",
+			StatusCode: http.StatusConflict,
+		})
+		return
+	}
+
 	if errors.Is(err, services.ErrInvalidCredentials) {
 		c.JSON(http.StatusUnauthorized, models.ErrorResponse{
 			Error:      "invalid_credentials",
 			Message:    "Invalid email or password",
 			StatusCode: http.StatusUnauthorized,
+		})
+		return
+	}
+
+	if errors.Is(err, services.ErrGoogleEmailNotVerified) {
+		c.JSON(http.StatusUnauthorized, models.ErrorResponse{
+			Error:      "email_not_verified",
+			Message:    "Your Google account email must be verified before signing in",
+			StatusCode: http.StatusUnauthorized,
+		})
+		return
+	}
+
+	if errors.Is(err, services.ErrInvalidToken) {
+		c.JSON(http.StatusUnauthorized, models.ErrorResponse{
+			Error:      "invalid_token",
+			Message:    "Invalid or expired Google credential",
+			StatusCode: http.StatusUnauthorized,
+		})
+		return
+	}
+
+	if errors.Is(err, services.ErrGoogleAuthNotConfigured) {
+		c.JSON(http.StatusServiceUnavailable, models.ErrorResponse{
+			Error:      "google_auth_unavailable",
+			Message:    "Google Sign-In is not configured on the server",
+			StatusCode: http.StatusServiceUnavailable,
 		})
 		return
 	}
