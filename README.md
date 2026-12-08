@@ -91,11 +91,12 @@ Polvex/
 │   │   ├── services/          # Business logic layer (HealthService)
 │   │   └── websocket/         # WebSocket hub & Pub/Sub integration (upcoming)
 │   ├── pkg/
-│   │   ├── database/          # MongoDB connection management (upcoming)
-│   │   └── redis/             # Redis client & Pub/Sub helpers (upcoming)
+│   │   ├── database/          # MongoDB client, Ping & lifecycle management
+│   │   └── redis/             # Redis client, CounterStore & PubSubBroker interfaces
 │   ├── go.mod                 # Go module definition
 │   ├── go.sum                 # Go dependency checksums
 │   └── .env.example           # Backend environment variable template
+├── docker-compose.yml         # Local MongoDB 8.0 & Redis 7.4 infrastructure
 ├── .gitignore                 # Monorepo Git ignore rules
 └── README.md                  # Project overview and setup documentation
 ```
@@ -108,18 +109,29 @@ Polvex/
 
 - **Node.js** (v20+ recommended; verified on v24.14.0) and **npm**
 - **Go** (1.23+ required; verified on Go 1.27.4)
+- **Docker & Docker Compose** (for running MongoDB and Redis locally)
 
-### 1. Backend Setup (`backend/`)
+### 1. Infrastructure Setup (MongoDB & Redis)
+
+Start the local MongoDB (`mongo:8.0`) and Redis (`redis:7.4-alpine`) containers bound to `127.0.0.1`:
+
+```bash
+docker compose up -d
+docker compose ps
+```
+
+### 2. Backend Setup (`backend/`)
 
 ```bash
 cd backend
-cp .env.example .env   # Optional; defaults work for local development
+cp .env.example .env   # Configure environment variables (never commit .env)
 go mod tidy
 go run ./cmd/server
 ```
 
 - Runs on `http://localhost:8080` by default (configurable via `PORT`).
-- Verify health endpoint: `GET http://localhost:8080/api/v1/health`
+- **Liveness**: `GET http://localhost:8080/api/v1/health` (always returns `200 OK` when the server is alive).
+- **Readiness**: `GET http://localhost:8080/api/v1/ready` (returns `200 OK` when MongoDB and Redis are reachable, or `503 Service Unavailable` when any required dependency is down).
 
 Run backend tests and build checks:
 
@@ -129,7 +141,7 @@ go test -v ./...
 go build ./...
 ```
 
-### 2. Frontend Setup (`frontend/`)
+### 3. Frontend Setup (`frontend/`)
 
 ```bash
 cd frontend
@@ -156,6 +168,6 @@ npm run build
 - [x] Monorepo structure & architecture scaffolding
 - [x] Frontend Vite + React + strict TypeScript shell initialization
 - [x] Backend Go + Gin server, configuration, graceful shutdown & `/api/v1/health`
-- [ ] MongoDB & Redis integration
+- [x] MongoDB & Redis infrastructure, Docker Compose & `/api/v1/ready`
 - [ ] Real-time WebSocket polling engine
 - [ ] Production containerization & deployment configuration

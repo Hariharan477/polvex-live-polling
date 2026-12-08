@@ -7,7 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// HealthHandler handles health check HTTP endpoints.
+// HealthHandler handles liveness and readiness HTTP endpoints.
 type HealthHandler struct {
 	healthService services.HealthService
 }
@@ -19,8 +19,18 @@ func NewHealthHandler(healthService services.HealthService) *HealthHandler {
 	}
 }
 
-// GetHealth responds to GET /api/v1/health with service readiness information.
+// GetHealth responds to GET /api/v1/health with service liveness information.
 func (h *HealthHandler) GetHealth(c *gin.Context) {
 	status := h.healthService.Check(c.Request.Context())
 	c.JSON(http.StatusOK, status)
+}
+
+// GetReady responds to GET /api/v1/ready with MongoDB and Redis dependency readiness.
+func (h *HealthHandler) GetReady(c *gin.Context) {
+	readiness, isReady := h.healthService.Ready(c.Request.Context())
+	statusCode := http.StatusOK
+	if !isReady {
+		statusCode = http.StatusServiceUnavailable
+	}
+	c.JSON(statusCode, readiness)
 }

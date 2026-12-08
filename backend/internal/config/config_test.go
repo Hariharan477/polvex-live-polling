@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestLoadDefaults(t *testing.T) {
@@ -25,6 +26,15 @@ func TestLoadDefaults(t *testing.T) {
 	if len(cfg.CORSAllowedOrigins) != 1 || cfg.CORSAllowedOrigins[0] != "http://localhost:5173" {
 		t.Errorf("unexpected CORS origins: %v", cfg.CORSAllowedOrigins)
 	}
+	if cfg.Mongo.URI != defaultMongoURI || cfg.Mongo.DatabaseName != defaultMongoDBName {
+		t.Errorf("unexpected default Mongo config: %+v", cfg.Mongo)
+	}
+	if cfg.Redis.Addr != defaultRedisAddr || cfg.Redis.DB != 0 {
+		t.Errorf("unexpected default Redis config: %+v", cfg.Redis)
+	}
+	if cfg.ReadinessTimeout != 3*time.Second {
+		t.Errorf("expected ReadinessTimeout 3s, got %s", cfg.ReadinessTimeout)
+	}
 }
 
 func TestLoadInvalidPort(t *testing.T) {
@@ -36,10 +46,35 @@ func TestLoadInvalidPort(t *testing.T) {
 	}
 }
 
+func TestLoadInvalidDatabaseAndRedisConfig(t *testing.T) {
+	t.Run("empty MONGO_URI", func(t *testing.T) {
+		t.Setenv("MONGO_URI", "  ")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error for empty MONGO_URI, got nil")
+		}
+	})
+
+	t.Run("min pool exceeds max pool", func(t *testing.T) {
+		t.Setenv("MONGO_MIN_POOL_SIZE", "100")
+		t.Setenv("MONGO_MAX_POOL_SIZE", "10")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error when MONGO_MIN_POOL_SIZE > MONGO_MAX_POOL_SIZE")
+		}
+	})
+
+	t.Run("negative REDIS_DB", func(t *testing.T) {
+		t.Setenv("REDIS_DB", "-1")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error for negative REDIS_DB")
+		}
+	})
+}
+
 func TestLoadDotEnvWithoutOverridingProcessEnv(t *testing.T) {
 	tmpDir := t.TempDir()
 	envPath := filepath.Join(tmpDir, ".env")
-	if err := os.WriteFile(envPath, []byte("PORT=9090\nAPP_ENV=staging\n"), 0o600); err != nil {
+	content := "PORT=9090\nAPP_ENV=staging\nMONGO_DB_NAME=polvex_stage\nREDIS_DB=2\n"
+	if err := os.WriteFile(envPath, []byte(content), 0o600); err != nil {
 		t.Fatalf("failed to write temp .env: %v", err)
 	}
 
@@ -55,16 +90,20 @@ func TestLoadDotEnvWithoutOverridingProcessEnv(t *testing.T) {
 	})
 	t.Setenv("PORT", "7070")
 
-	// Clear APP_ENV for this test if set externally.
-	prevAppEnv, hadAppEnv := os.LookupEnv("APP_ENV")
-	_ = os.Unsetenv("APP_ENV")
-	t.Cleanup(func() {
-		if hadAppEnv {
-			_ = os.Setenv("APP_ENV", prevAppEnv)
-		} else {
-			_ = os.Unsetenv("APP_ENV")
-		}
-	})
+	for _, key := range []string{"APP_ENV", "MONGO_DB_NAME", "REDIS_DB"} {
+		prev, had := os.LookupEnv(key)
+		_ = os.Unsetenv(key)
+		k := key
+		p := prev
+		h := had
+		t.Cleanup(func() {
+			if h {
+				_ = os.Setenv(k, p)
+			} else {
+				_ = os.Unsetenv(k)
+			}
+		})
+	}
 
 	cfg, err := Load()
 	if err != nil {
@@ -76,5 +115,11 @@ func TestLoadDotEnvWithoutOverridingProcessEnv(t *testing.T) {
 	}
 	if cfg.AppEnv != "staging" {
 		t.Errorf("expected .env APP_ENV 'staging', got %q", cfg.AppEnv)
+	}
+	if cfg.Mongo.DatabaseName != "polvex_stage" {
+		t.Errorf("expected .env MONGO_DB_NAME 'polvex_stage', got %q", cfg.Mongo.DatabaseName)
+	}
+	if cfg.Redis.DB != 2 {
+		t.Errorf("expected .env REDIS_DB 2, got %d", cfg.Redis.DB)
 	}
 }

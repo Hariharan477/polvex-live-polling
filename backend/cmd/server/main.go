@@ -14,6 +14,8 @@ import (
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/handlers"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/router"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/services"
+	"github.com/Hariharan477/polvex-live-polling/backend/pkg/database"
+	"github.com/Hariharan477/polvex-live-polling/backend/pkg/redis"
 )
 
 func main() {
@@ -28,7 +30,37 @@ func run() error {
 		return err
 	}
 
-	healthService := services.NewHealthService(cfg.AppEnv, cfg.Version)
+	dbClient, err := database.NewClient(cfg.Mongo)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer cancel()
+		if closeErr := dbClient.Close(closeCtx); closeErr != nil {
+			log.Printf("warning: failed to close MongoDB client: %v", closeErr)
+		}
+	}()
+
+	redisClient, err := redis.NewClient(cfg.Redis)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := redisClient.Close(); closeErr != nil {
+			log.Printf("warning: failed to close Redis client: %v", closeErr)
+		}
+	}()
+
+	verifyInitialConnectivity(cfg.ReadinessTimeout, dbClient, redisClient)
+
+	healthService := services.NewHealthServiceWithDependencies(
+		cfg.AppEnv,
+		cfg.Version,
+		cfg.ReadinessTimeout,
+		dbClient,
+		redisClient,
+	)
 	healthHandler := handlers.NewHealthHandler(healthService)
 	engine := router.NewRouter(cfg, healthHandler)
 
@@ -72,4 +104,21 @@ func run() error {
 
 	log.Println("POLVEX API shut down cleanly")
 	return nil
+}
+
+func verifyInitialConnectivity(timeout time.Duration, dbClient *database.Client, redisClient *redis.Client) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	if err := dbClient.Ping(ctx); err != nil {
+		log.Printf("warning: initial MongoDB ping failed (/api/v1/ready will report unavailable): %v", err)
+	} else {
+		log.Println("MongoDB connection verified")
+	}
+
+	if err := redisClient.Ping(ctx); err != nil {
+		log.Printf("warning: initial Redis ping failed (/api/v1/ready will report unavailable): %v", err)
+	} else {
+		log.Println("Redis connection verified")
+	}
 }

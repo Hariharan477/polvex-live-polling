@@ -1,0 +1,45 @@
+services:
+  mongodb:
+    image: mongo:8.0
+    container_name: polvex-mongodb
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MONGO_PORT:-27017}:27017"
+    volumes:
+      - polvex_mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - polvex_internal
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: polvex-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - polvex_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - polvex_internal
+
+volumes:
+  polvex_mongo_data:
+    driver: local
+  polvex_redis_data:
+    driver: local
+
+networks:
+  polvex_internal:
+    driver: bridge

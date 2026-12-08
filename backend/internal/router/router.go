@@ -33,6 +33,7 @@ func NewRouter(cfg *config.Config, healthHandler *handlers.HealthHandler) *gin.E
 	v1 := engine.Group("/api/v1")
 	{
 		v1.GET("/health", healthHandler.GetHealth)
+		v1.GET("/ready", healthHandler.GetReady)
 	}
 
 	return engine

@@ -15,7 +15,45 @@ const (
 	defaultPort              = "8080"
 	defaultCORSAllowedOrigin = "http://localhost:5173"
 	defaultVersion           = "0.1.0"
+	defaultReadinessTimeout  = 3
+
+	defaultMongoURI            = "mongodb://127.0.0.1:27017"
+	defaultMongoDBName         = "polvex"
+	defaultMongoConnectTimeout = 10
+	defaultMongoPingTimeout    = 3
+	defaultMongoMaxPoolSize    = 50
+	defaultMongoMinPoolSize    = 5
+
+	defaultRedisAddr         = "127.0.0.1:6379"
+	defaultRedisDB           = 0
+	defaultRedisDialTimeout  = 5
+	defaultRedisReadTimeout  = 3
+	defaultRedisWriteTimeout = 3
+	defaultRedisPoolSize     = 20
+	defaultRedisMinIdleConns = 5
 )
+
+// MongoSettings holds MongoDB connection and pool settings loaded from environment variables.
+type MongoSettings struct {
+	URI            string
+	DatabaseName   string
+	ConnectTimeout time.Duration
+	PingTimeout    time.Duration
+	MaxPoolSize    uint64
+	MinPoolSize    uint64
+}
+
+// RedisSettings holds Redis connection and pool settings loaded from environment variables.
+type RedisSettings struct {
+	Addr         string
+	Password     string
+	DB           int
+	DialTimeout  time.Duration
+	ReadTimeout  time.Duration
+	WriteTimeout time.Duration
+	PoolSize     int
+	MinIdleConns int
+}
 
 // Config holds validated application configuration loaded from environment variables.
 type Config struct {
@@ -27,6 +65,9 @@ type Config struct {
 	WriteTimeout       time.Duration
 	IdleTimeout        time.Duration
 	ShutdownTimeout    time.Duration
+	ReadinessTimeout   time.Duration
+	Mongo              MongoSettings
+	Redis              RedisSettings
 }
 
 // Load reads optional .env files and resolves configuration from environment variables.
@@ -56,6 +97,21 @@ func Load() (*Config, error) {
 		version = defaultVersion
 	}
 
+	readinessSec, err := parsePositiveInt("READINESS_TIMEOUT_SECONDS", defaultReadinessTimeout)
+	if err != nil {
+		return nil, err
+	}
+
+	mongoCfg, err := loadMongoSettings()
+	if err != nil {
+		return nil, err
+	}
+
+	redisCfg, err := loadRedisSettings()
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		AppEnv:             appEnv,
 		Port:               port,
@@ -65,6 +121,108 @@ func Load() (*Config, error) {
 		WriteTimeout:       15 * time.Second,
 		IdleTimeout:        60 * time.Second,
 		ShutdownTimeout:    10 * time.Second,
+		ReadinessTimeout:   time.Duration(readinessSec) * time.Second,
+		Mongo:              mongoCfg,
+		Redis:              redisCfg,
+	}, nil
+}
+
+func loadMongoSettings() (MongoSettings, error) {
+	uri := strings.TrimSpace(getEnv("MONGO_URI", defaultMongoURI))
+	if uri == "" {
+		return MongoSettings{}, errors.New("MONGO_URI cannot be empty")
+	}
+
+	dbName := strings.TrimSpace(getEnv("MONGO_DB_NAME", defaultMongoDBName))
+	if dbName == "" {
+		return MongoSettings{}, errors.New("MONGO_DB_NAME cannot be empty")
+	}
+
+	connectSec, err := parsePositiveInt("MONGO_CONNECT_TIMEOUT_SECONDS", defaultMongoConnectTimeout)
+	if err != nil {
+		return MongoSettings{}, err
+	}
+
+	pingSec, err := parsePositiveInt("MONGO_PING_TIMEOUT_SECONDS", defaultMongoPingTimeout)
+	if err != nil {
+		return MongoSettings{}, err
+	}
+
+	maxPool, err := parsePositiveInt("MONGO_MAX_POOL_SIZE", defaultMongoMaxPoolSize)
+	if err != nil {
+		return MongoSettings{}, err
+	}
+
+	minPool, err := parseNonNegativeInt("MONGO_MIN_POOL_SIZE", defaultMongoMinPoolSize)
+	if err != nil {
+		return MongoSettings{}, err
+	}
+
+	if minPool > maxPool {
+		return MongoSettings{}, fmt.Errorf("MONGO_MIN_POOL_SIZE (%d) cannot exceed MONGO_MAX_POOL_SIZE (%d)", minPool, maxPool)
+	}
+
+	return MongoSettings{
+		URI:            uri,
+		DatabaseName:   dbName,
+		ConnectTimeout: time.Duration(connectSec) * time.Second,
+		PingTimeout:    time.Duration(pingSec) * time.Second,
+		MaxPoolSize:    uint64(maxPool),
+		MinPoolSize:    uint64(minPool),
+	}, nil
+}
+
+func loadRedisSettings() (RedisSettings, error) {
+	addr := strings.TrimSpace(getEnv("REDIS_ADDR", defaultRedisAddr))
+	if addr == "" {
+		return RedisSettings{}, errors.New("REDIS_ADDR cannot be empty")
+	}
+
+	password := getEnv("REDIS_PASSWORD", "")
+
+	dbIndex, err := parseNonNegativeInt("REDIS_DB", defaultRedisDB)
+	if err != nil {
+		return RedisSettings{}, err
+	}
+
+	dialSec, err := parsePositiveInt("REDIS_DIAL_TIMEOUT_SECONDS", defaultRedisDialTimeout)
+	if err != nil {
+		return RedisSettings{}, err
+	}
+
+	readSec, err := parsePositiveInt("REDIS_READ_TIMEOUT_SECONDS", defaultRedisReadTimeout)
+	if err != nil {
+		return RedisSettings{}, err
+	}
+
+	writeSec, err := parsePositiveInt("REDIS_WRITE_TIMEOUT_SECONDS", defaultRedisWriteTimeout)
+	if err != nil {
+		return RedisSettings{}, err
+	}
+
+	poolSize, err := parsePositiveInt("REDIS_POOL_SIZE", defaultRedisPoolSize)
+	if err != nil {
+		return RedisSettings{}, err
+	}
+
+	minIdle, err := parseNonNegativeInt("REDIS_MIN_IDLE_CONNS", defaultRedisMinIdleConns)
+	if err != nil {
+		return RedisSettings{}, err
+	}
+
+	if minIdle > poolSize {
+		return RedisSettings{}, fmt.Errorf("REDIS_MIN_IDLE_CONNS (%d) cannot exceed REDIS_POOL_SIZE (%d)", minIdle, poolSize)
+	}
+
+	return RedisSettings{
+		Addr:         addr,
+		Password:     password,
+		DB:           dbIndex,
+		DialTimeout:  time.Duration(dialSec) * time.Second,
+		ReadTimeout:  time.Duration(readSec) * time.Second,
+		WriteTimeout: time.Duration(writeSec) * time.Second,
+		PoolSize:     poolSize,
+		MinIdleConns: minIdle,
 	}, nil
 }
 
@@ -73,6 +231,24 @@ func getEnv(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func parsePositiveInt(key string, fallback int) (int, error) {
+	raw := strings.TrimSpace(getEnv(key, strconv.Itoa(fallback)))
+	num, err := strconv.Atoi(raw)
+	if err != nil || num <= 0 {
+		return 0, fmt.Errorf("invalid %s value %q: must be a positive integer", key, raw)
+	}
+	return num, nil
+}
+
+func parseNonNegativeInt(key string, fallback int) (int, error) {
+	raw := strings.TrimSpace(getEnv(key, strconv.Itoa(fallback)))
+	num, err := strconv.Atoi(raw)
+	if err != nil || num < 0 {
+		return 0, fmt.Errorf("invalid %s value %q: must be a non-negative integer", key, raw)
+	}
+	return num, nil
 }
 
 func validatePort(port string) error {
