@@ -1,0 +1,34 @@
+# Environment Variables (never commit secrets)
+.env
+.env.local
+.env.*.local
+
+# OS & Editor Files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+logs/
+
+# Frontend (React + TypeScript + Vite)
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/.vite/
+frontend/coverage/
+
+# Backend (Go + Gin)
+backend/bin/
+backend/tmp/
+backend/vendor/
+backend/*.exe
+backend/*.test
+backend/*.out
+backend/coverage.txt
