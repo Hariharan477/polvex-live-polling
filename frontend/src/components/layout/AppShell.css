@@ -1,0 +1,42 @@
+.polvex-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.polvex-shell__body {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+}
+
+.polvex-shell__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding-block: var(--space-6) var(--space-10);
+}
+
+.polvex-shell__content {
+  flex: 1;
+}
+
+.polvex-shell__footer {
+  margin-top: var(--space-12);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--color-border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+@media (min-width: 768px) {
+  .polvex-shell__main {
+    padding-block: var(--space-8) var(--space-12);
+  }
+}

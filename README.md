@@ -62,49 +62,100 @@ flowchart LR
 Polvex/
 ├── frontend/                  # React + TypeScript + Vite client application
 │   ├── src/
-│   │   ├── components/        # Shared reusable UI components
-│   │   ├── features/          # Feature-specific modules (polls, voting, analytics)
-│   │   ├── hooks/             # Custom React hooks
-│   │   ├── pages/             # Route-level page components
-│   │   ├── services/          # REST API and WebSocket client services
-│   │   ├── types/             # Shared TypeScript type definitions
-│   │   └── utils/             # Pure utility and formatting helpers
+│   │   ├── components/
+│   │   │   ├── layout/        # AppShell, Header, Sidebar
+│   │   │   └── ui/            # Reusable Badge, Button, Card, Container
+│   │   ├── features/
+│   │   │   └── workspace/     # SystemStatusCard, ModuleRoadmapGrid
+│   │   ├── hooks/             # Custom React hooks (useBackendHealth)
+│   │   ├── pages/             # Route-level views (DashboardShellPage)
+│   │   ├── services/          # HTTP API client & healthService
+│   │   ├── styles/            # CSS design tokens & global styles
+│   │   ├── types/             # Shared TypeScript interfaces
+│   │   └── utils/             # Environment & pure utility helpers
+│   ├── eslint.config.js       # ESLint 9 flat config (strict TypeScript)
+│   ├── package.json           # Frontend scripts & dependencies
+│   ├── tsconfig*.json         # Strict TypeScript project references
+│   ├── vite.config.ts         # Vite configuration
 │   └── .env.example           # Frontend environment variable template
 ├── backend/                   # Go + Gin API and WebSocket server
 │   ├── cmd/
-│   │   └── server/            # Application entry point
+│   │   └── server/            # Application entry point (main.go)
 │   ├── internal/
-│   │   ├── config/            # Environment and application configuration
-│   │   ├── handlers/          # HTTP request handlers
-│   │   ├── middleware/        # Gin middleware (CORS, logging, rate limiting)
-│   │   ├── models/            # Domain models and request/response structs
-│   │   ├── repository/        # Database and cache data-access layer
-│   │   ├── router/            # Route registration and API versioning
-│   │   ├── services/          # Business logic layer
-│   │   └── websocket/         # WebSocket hub, rooms, and Pub/Sub integration
+│   │   ├── config/            # Environment loading & validation
+│   │   ├── handlers/          # HTTP request handlers (HealthHandler)
+│   │   ├── middleware/        # CORS, JSON panic recovery, 404/405 handlers
+│   │   ├── models/            # Domain models & JSON response structs
+│   │   ├── repository/        # Database and cache data-access layer (upcoming)
+│   │   ├── router/            # Gin route registration & /api/v1 group
+│   │   ├── services/          # Business logic layer (HealthService)
+│   │   └── websocket/         # WebSocket hub & Pub/Sub integration (upcoming)
 │   ├── pkg/
-│   │   ├── database/          # MongoDB connection and lifecycle management
-│   │   └── redis/             # Redis client and Pub/Sub helpers
+│   │   ├── database/          # MongoDB connection management (upcoming)
+│   │   └── redis/             # Redis client & Pub/Sub helpers (upcoming)
+│   ├── go.mod                 # Go module definition
+│   ├── go.sum                 # Go dependency checksums
 │   └── .env.example           # Backend environment variable template
 ├── .gitignore                 # Monorepo Git ignore rules
-└── README.md                  # Project overview and architecture documentation
+└── README.md                  # Project overview and setup documentation
 ```
 
 ---
 
-## Environment Setup
+## Local Development Setup
 
-Both applications maintain separate environment configurations:
+### Prerequisites
 
-- **Frontend**: Copy `frontend/.env.example` to `frontend/.env`
-- **Backend**: Copy `backend/.env.example` to `backend/.env`
+- **Node.js** (v20+ recommended; verified on v24.14.0) and **npm**
+- **Go** (1.23+ required; verified on Go 1.27.4)
+
+### 1. Backend Setup (`backend/`)
+
+```bash
+cd backend
+cp .env.example .env   # Optional; defaults work for local development
+go mod tidy
+go run ./cmd/server
+```
+
+- Runs on `http://localhost:8080` by default (configurable via `PORT`).
+- Verify health endpoint: `GET http://localhost:8080/api/v1/health`
+
+Run backend tests and build checks:
+
+```bash
+cd backend
+go test -v ./...
+go build ./...
+```
+
+### 2. Frontend Setup (`frontend/`)
+
+```bash
+cd frontend
+cp .env.example .env   # Optional; defaults to http://localhost:8080/api/v1
+npm install
+npm run dev
+```
+
+- Runs on `http://localhost:5173`.
+
+Run frontend quality checks:
+
+```bash
+cd frontend
+npm run typecheck
+npm run lint
+npm run build
+```
 
 ---
 
 ## Project Status
 
 - [x] Monorepo structure & architecture scaffolding
-- [ ] Backend core server, MongoDB & Redis integration
-- [ ] Frontend Vite + React + TypeScript initialization
+- [x] Frontend Vite + React + strict TypeScript shell initialization
+- [x] Backend Go + Gin server, configuration, graceful shutdown & `/api/v1/health`
+- [ ] MongoDB & Redis integration
 - [ ] Real-time WebSocket polling engine
 - [ ] Production containerization & deployment configuration

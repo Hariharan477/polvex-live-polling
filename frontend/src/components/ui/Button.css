@@ -1,0 +1,73 @@
+.polvex-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    transform var(--transition-fast);
+  white-space: nowrap;
+}
+
+.polvex-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.polvex-btn:not(:disabled):active {
+  transform: translateY(1px);
+}
+
+.polvex-btn--sm {
+  height: 2rem;
+  padding: 0 var(--space-3);
+  font-size: var(--text-xs);
+}
+
+.polvex-btn--md {
+  height: 2.5rem;
+  padding: 0 var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.polvex-btn--lg {
+  height: 2.875rem;
+  padding: 0 var(--space-6);
+  font-size: var(--text-base);
+}
+
+.polvex-btn--primary {
+  background-color: var(--color-accent);
+  color: var(--color-accent-contrast);
+  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
+}
+
+.polvex-btn--primary:not(:disabled):hover {
+  background-color: var(--color-accent-hover);
+}
+
+.polvex-btn--secondary {
+  background-color: var(--color-bg-elevated);
+  border-color: var(--color-border-strong);
+  color: var(--color-text-primary);
+}
+
+.polvex-btn--secondary:not(:disabled):hover {
+  background-color: rgba(148, 163, 184, 0.14);
+}
+
+.polvex-btn--ghost {
+  background-color: transparent;
+  color: var(--color-text-secondary);
+}
+
+.polvex-btn--ghost:not(:disabled):hover {
+  background-color: var(--color-bg-subtle);
+  color: var(--color-text-primary);
+}
