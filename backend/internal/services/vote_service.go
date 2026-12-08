@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -27,10 +28,13 @@ var (
 	ErrDuplicateVote = errors.New("you have already voted on this poll")
 )
 
-// VoteService coordinates authoritative vote persistence and atomic Redis counters.
+// VoteService coordinates authoritative vote persistence, atomic Redis counters, and live broadcasts.
 type VoteService interface {
 	SubmitVote(ctx context.Context, shareID, optionID, rawVoterID string) (models.SubmitVoteResponse, error)
 	GetResults(ctx context.Context, shareID, rawVoterID string) (models.PollResultsResponse, error)
+	ResolvePollIDByShareID(ctx context.Context, shareID string) (string, error)
+	GetPublicSnapshot(ctx context.Context, shareID string) (models.PollRealtimeEvent, error)
+	ReconcileAndGetPublicSnapshot(ctx context.Context, shareID string) (models.PollRealtimeEvent, error)
 	HashVoterIdentifier(rawVoterID string) string
 }
 
@@ -38,6 +42,7 @@ type voteService struct {
 	pollRepo        repository.PollRepository
 	voteRepo        repository.VoteRepository
 	voteCounters    redis.VoteCounterStore
+	pubSub          redis.PubSubBroker
 	voterHashSecret string
 	now             func() time.Time
 }
@@ -49,10 +54,23 @@ func NewVoteService(
 	voteCounters redis.VoteCounterStore,
 	voterHashSecret string,
 ) VoteService {
+	return NewVoteServiceWithPubSub(pollRepo, voteRepo, voteCounters, nil, voterHashSecret)
+}
+
+// NewVoteServiceWithPubSub constructs a VoteService configured with a Redis Pub/Sub broker
+// to publish committed vote updates for connected WebSocket viewers.
+func NewVoteServiceWithPubSub(
+	pollRepo repository.PollRepository,
+	voteRepo repository.VoteRepository,
+	voteCounters redis.VoteCounterStore,
+	pubSub redis.PubSubBroker,
+	voterHashSecret string,
+) VoteService {
 	return &voteService{
 		pollRepo:        pollRepo,
 		voteRepo:        voteRepo,
 		voteCounters:    voteCounters,
+		pubSub:          pubSub,
 		voterHashSecret: voterHashSecret,
 		now:             func() time.Time { return time.Now().UTC() },
 	}
@@ -119,11 +137,15 @@ func (s *voteService) SubmitVote(
 	}
 
 	// Update Redis atomic counters only after MongoDB confirms persistence.
-	s.updateRedisAfterAcceptedVote(ctx, poll, selectedOptionID.Hex(), vote.ID.Hex())
+	shouldPublish := s.updateRedisAfterAcceptedVote(ctx, poll, selectedOptionID.Hex(), vote.ID.Hex())
 
 	results, resErr := s.buildResults(ctx, poll, voterHash, selectedOptionID.Hex())
 	if resErr != nil {
 		return models.SubmitVoteResponse{}, resErr
+	}
+
+	if shouldPublish {
+		s.publishVoteUpdate(ctx, poll, results)
 	}
 
 	return models.SubmitVoteResponse{
@@ -137,21 +159,72 @@ func (s *voteService) GetResults(
 	shareID string,
 	rawVoterID string,
 ) (models.PollResultsResponse, error) {
+	poll, err := s.loadPollByShareID(ctx, shareID)
+	if err != nil {
+		return models.PollResultsResponse{}, err
+	}
+
+	voterHash := s.HashVoterIdentifier(rawVoterID)
+	return s.buildResults(ctx, poll, voterHash, "")
+}
+
+func (s *voteService) ResolvePollIDByShareID(ctx context.Context, shareID string) (string, error) {
+	poll, err := s.loadPollByShareID(ctx, shareID)
+	if err != nil {
+		return "", err
+	}
+	return poll.ID.Hex(), nil
+}
+
+func (s *voteService) GetPublicSnapshot(
+	ctx context.Context,
+	shareID string,
+) (models.PollRealtimeEvent, error) {
+	poll, err := s.loadPollByShareID(ctx, shareID)
+	if err != nil {
+		return models.PollRealtimeEvent{}, err
+	}
+
+	optionIDs := extractOptionIDs(poll)
+	counts, err := s.resolveCounts(ctx, poll, optionIDs)
+	if err != nil {
+		return models.PollRealtimeEvent{}, err
+	}
+
+	return s.buildPublicEvent(models.RealtimeEventSnapshot, poll, counts), nil
+}
+
+func (s *voteService) ReconcileAndGetPublicSnapshot(
+	ctx context.Context,
+	shareID string,
+) (models.PollRealtimeEvent, error) {
+	poll, err := s.loadPollByShareID(ctx, shareID)
+	if err != nil {
+		return models.PollRealtimeEvent{}, err
+	}
+
+	counts, err := s.reconcileFromMongoDB(ctx, poll, "")
+	if err != nil {
+		return models.PollRealtimeEvent{}, err
+	}
+
+	return s.buildPublicEvent(models.RealtimeEventSnapshot, poll, counts), nil
+}
+
+func (s *voteService) loadPollByShareID(ctx context.Context, shareID string) (*models.Poll, error) {
 	trimmedShareID := strings.TrimSpace(shareID)
 	if !isValidShareIDFormat(trimmedShareID) {
-		return models.PollResultsResponse{}, ErrPollNotFound
+		return nil, ErrPollNotFound
 	}
 
 	poll, err := s.pollRepo.FindByShareID(ctx, trimmedShareID)
 	if err != nil {
 		if errors.Is(err, repository.ErrPollNotFound) {
-			return models.PollResultsResponse{}, ErrPollNotFound
+			return nil, ErrPollNotFound
 		}
-		return models.PollResultsResponse{}, fmt.Errorf("failed to load poll: %w", err)
+		return nil, fmt.Errorf("failed to load poll: %w", err)
 	}
-
-	voterHash := s.HashVoterIdentifier(rawVoterID)
-	return s.buildResults(ctx, poll, voterHash, "")
+	return poll, nil
 }
 
 func (s *voteService) updateRedisAfterAcceptedVote(
@@ -159,21 +232,100 @@ func (s *voteService) updateRedisAfterAcceptedVote(
 	poll *models.Poll,
 	optionIDHex string,
 	voteIDHex string,
-) {
+) bool {
 	if s.voteCounters == nil {
-		return
+		return true
 	}
 
 	res, err := s.voteCounters.RecordVote(ctx, poll.ID.Hex(), optionIDHex, voteIDHex)
 	if err != nil {
 		log.Printf("warning: failed to update Redis vote counter (MongoDB vote preserved): %v", err)
-		return
+		return true
 	}
 
 	if !res.Initialized {
 		if _, recErr := s.reconcileFromMongoDB(ctx, poll, voteIDHex); recErr != nil {
 			log.Printf("warning: failed to reconcile Redis vote counters from MongoDB: %v", recErr)
 		}
+		return true
+	}
+
+	return res.Incremented
+}
+
+func (s *voteService) publishVoteUpdate(
+	ctx context.Context,
+	poll *models.Poll,
+	results models.PollResultsResponse,
+) {
+	if s.pubSub == nil || poll == nil {
+		return
+	}
+
+	event := models.PollRealtimeEvent{
+		Type:       models.RealtimeEventVoteUpdate,
+		PollID:     poll.ID.Hex(),
+		ShareID:    poll.ShareID,
+		Question:   poll.Question,
+		Status:     results.Status,
+		IsExpired:  results.IsExpired,
+		TotalVotes: results.TotalVotes,
+		Options:    results.Options,
+		Timestamp:  s.now(),
+	}
+
+	payload, err := json.Marshal(event)
+	if err != nil {
+		log.Printf("warning: failed to marshal live vote update event: %v", err)
+		return
+	}
+
+	pubCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	channel := redis.PollUpdatesChannel(poll.ID.Hex())
+	if err := s.pubSub.Publish(pubCtx, channel, payload); err != nil {
+		log.Printf("warning: failed to publish vote update to Redis channel %s: %v", channel, err)
+	}
+}
+
+func (s *voteService) buildPublicEvent(
+	eventType string,
+	poll *models.Poll,
+	counts map[string]int64,
+) models.PollRealtimeEvent {
+	var totalVotes int64
+	for _, opt := range poll.Options {
+		totalVotes += counts[opt.ID.Hex()]
+	}
+
+	optionResults := make([]models.OptionResultResponse, 0, len(poll.Options))
+	for _, opt := range poll.Options {
+		optID := opt.ID.Hex()
+		optVotes := counts[optID]
+		pct := 0.0
+		if totalVotes > 0 {
+			pct = math.Round((float64(optVotes)/float64(totalVotes))*1000) / 10
+		}
+		optionResults = append(optionResults, models.OptionResultResponse{
+			OptionID:   optID,
+			Text:       opt.Text,
+			Votes:      optVotes,
+			Percentage: pct,
+		})
+	}
+
+	now := s.now()
+	return models.PollRealtimeEvent{
+		Type:       eventType,
+		PollID:     poll.ID.Hex(),
+		ShareID:    poll.ShareID,
+		Question:   poll.Question,
+		Status:     poll.EffectiveStatus(now),
+		IsExpired:  poll.IsExpiredAt(now),
+		TotalVotes: totalVotes,
+		Options:    optionResults,
+		Timestamp:  now,
 	}
 }
 

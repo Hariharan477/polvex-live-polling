@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
+import { usePollRealtime } from '@/hooks/usePollRealtime';
 import { ApiError } from '@/services/apiClient';
 import {
   getPollResultsByShareId,
   getPublicPollByShareId,
   submitVote,
 } from '@/services/pollService';
-import type { PollResults, PublicPoll } from '@/types/poll';
+import type {
+  PollRealtimeEvent,
+  PollResults,
+  PublicPoll,
+  RealtimeConnectionStatus,
+} from '@/types/poll';
 import { formatDateTime } from '@/utils/shareLink';
 import './PollsPages.css';
 
@@ -74,6 +80,68 @@ export function PublicPollPage({ shareId, onGoHome }: PublicPollPageProps) {
       controller.abort();
     };
   }, [loadPollAndResults]);
+
+  const handleRealtimeEvent = useCallback((event: PollRealtimeEvent) => {
+    setPoll((prev) =>
+      prev
+        ? {
+            ...prev,
+            question: event.question,
+            status: event.status,
+            isExpired: event.isExpired,
+          }
+        : prev,
+    );
+
+    setResults((prev) => {
+      if (
+        prev &&
+        event.type === 'vote_update' &&
+        event.totalVotes < prev.totalVotes &&
+        event.status === prev.status &&
+        event.isExpired === prev.isExpired
+      ) {
+        return prev;
+      }
+
+      return {
+        shareId: event.shareId,
+        question: event.question,
+        status: event.status,
+        isExpired: event.isExpired,
+        totalVotes: event.totalVotes,
+        options: event.options,
+        hasVoted: prev?.hasVoted ?? false,
+        ...(prev?.votedOptionId ? { votedOptionId: prev.votedOptionId } : {}),
+      };
+    });
+  }, []);
+
+  const handleFallbackSync = useCallback(async () => {
+    try {
+      const latest = await getPollResultsByShareId(shareId);
+      setResults(latest);
+      setPoll((prev) =>
+        prev
+          ? {
+              ...prev,
+              question: latest.question,
+              status: latest.status,
+              isExpired: latest.isExpired,
+            }
+          : prev,
+      );
+    } catch {
+      // Keep existing rendered results if fallback sync fails temporarily.
+    }
+  }, [shareId]);
+
+  const realtime = usePollRealtime({
+    shareId,
+    enabled: Boolean(poll) && !isLoading && !error,
+    onEvent: handleRealtimeEvent,
+    onFallbackSync: handleFallbackSync,
+  });
 
   async function handleRefreshResults(): Promise<void> {
     setIsRefreshing(true);
@@ -149,6 +217,11 @@ export function PublicPollPage({ shareId, onGoHome }: PublicPollPageProps) {
   const hasVoted = Boolean(results?.hasVoted);
   const canVote = Boolean(poll) && !isClosed && !hasVoted;
 
+  const liveBadge = getRealtimeBadgeMeta(
+    realtime.status,
+    realtime.reconnectAttempt,
+  );
+
   return (
     <div className="polvex-public-shell">
       <header className="polvex-public-header">
@@ -170,8 +243,24 @@ export function PublicPollPage({ shareId, onGoHome }: PublicPollPageProps) {
       <main className="polvex-public-main">
         <div className="polvex-public-card">
           {isLoading ? (
-            <Card title="Loading Shared Poll">
-              <p>Fetching poll options and current results...</p>
+            <Card
+              title="Loading Shared Poll"
+              subtitle="Fetching poll options and current results..."
+            >
+              <div className="polvex-loading-state" aria-busy="true">
+                <div
+                  className="polvex-skeleton-line"
+                  style={{ width: '74%' }}
+                />
+                <div
+                  className="polvex-skeleton-line"
+                  style={{ width: '58%' }}
+                />
+                <div
+                  className="polvex-skeleton-line"
+                  style={{ width: '88%' }}
+                />
+              </div>
             </Card>
           ) : error || !poll ? (
             <Card title="Poll Unavailable">
@@ -207,6 +296,29 @@ export function PublicPollPage({ shareId, onGoHome }: PublicPollPageProps) {
                 </Badge>
               }
             >
+              <div className="polvex-live-strip" aria-live="polite">
+                <div className="polvex-live-strip__status">
+                  <Badge tone={liveBadge.tone} showDot>
+                    {liveBadge.label}
+                  </Badge>
+                  <span className="polvex-live-strip__hint">
+                    {liveBadge.hint}
+                  </span>
+                  {realtime.status === 'fallback' && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={realtime.reconnectNow}
+                    >
+                      Retry Live
+                    </Button>
+                  )}
+                </div>
+
+                <span className="polvex-result-item__stats">
+                  Total votes: {String(results?.totalVotes ?? 0)}
+                </span>
+              </div>
               {successNotice && (
                 <div className="polvex-alert-success" role="status">
                   {successNotice}
@@ -395,7 +507,7 @@ export function PublicPollPage({ shareId, onGoHome }: PublicPollPageProps) {
                 {isClosed
                   ? 'This poll is closed and no longer accepting votes.'
                   : hasVoted
-                    ? 'Your vote is recorded for this browser session. Refresh results anytime to check updated totals.'
+                    ? 'Your vote is recorded for this browser session. Live updates stream automatically without refreshing.'
                     : 'Select an option above and submit your vote without creating an account.'}
               </p>
             </Card>
@@ -404,4 +516,42 @@ export function PublicPollPage({ shareId, onGoHome }: PublicPollPageProps) {
       </main>
     </div>
   );
+}
+
+interface RealtimeBadgeMeta {
+  readonly tone: 'success' | 'accent' | 'warning' | 'neutral';
+  readonly label: string;
+  readonly hint: string;
+}
+
+function getRealtimeBadgeMeta(
+  status: RealtimeConnectionStatus,
+  reconnectAttempt: number,
+): RealtimeBadgeMeta {
+  switch (status) {
+    case 'live':
+      return {
+        tone: 'success',
+        label: 'Live',
+        hint: 'Automatic real-time updates active',
+      };
+    case 'connecting':
+      return {
+        tone: 'accent',
+        label: 'Connecting',
+        hint: 'Opening live results stream...',
+      };
+    case 'reconnecting':
+      return {
+        tone: 'warning',
+        label: 'Reconnecting',
+        hint: `Reconnecting (attempt ${String(Math.max(1, reconnectAttempt))})...`,
+      };
+    case 'fallback':
+      return {
+        tone: 'neutral',
+        label: 'HTTP Fallback',
+        hint: 'Live stream unavailable; manual refresh active',
+      };
+  }
 }

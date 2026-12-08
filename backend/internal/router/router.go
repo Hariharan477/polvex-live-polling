@@ -19,6 +19,7 @@ func NewRouter(
 	authService services.AuthService,
 	pollHandler *handlers.PollHandler,
 	voteHandler *handlers.VoteHandler,
+	wsHandler *handlers.WebSocketHandler,
 	redisRaw *goredis.Client,
 ) *gin.Engine {
 	switch strings.ToLower(cfg.AppEnv) {
@@ -67,6 +68,9 @@ func NewRouter(
 				if voteHandler != nil {
 					pollsGroup.GET("/share/:shareId", voteHandler.EnsureVoterSessionMiddleware(), pollHandler.GetByShareID)
 					pollsGroup.GET("/share/:shareId/results", voteHandler.GetResults)
+					if wsHandler != nil {
+						pollsGroup.GET("/share/:shareId/ws", wsHandler.StreamPollResults)
+					}
 					pollsGroup.POST(
 						"/share/:shareId/votes",
 						middleware.RateLimit(redisRaw, "vote", cfg.Vote.RateLimitPerMin),
@@ -74,6 +78,9 @@ func NewRouter(
 					)
 				} else {
 					pollsGroup.GET("/share/:shareId", pollHandler.GetByShareID)
+					if wsHandler != nil {
+						pollsGroup.GET("/share/:shareId/ws", wsHandler.StreamPollResults)
+					}
 				}
 
 				protectedPolls := pollsGroup.Group("")

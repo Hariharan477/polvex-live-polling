@@ -75,3 +75,21 @@ export interface SubmitVoteResponse {
   readonly message: string;
   readonly results: PollResults;
 }
+
+export type RealtimeConnectionStatus =
+  | 'connecting'
+  | 'live'
+  | 'reconnecting'
+  | 'fallback';
+
+export interface PollRealtimeEvent {
+  readonly type: 'results_snapshot' | 'vote_update';
+  readonly pollId: string;
+  readonly shareId: string;
+  readonly question: string;
+  readonly status: PollStatus;
+  readonly isExpired: boolean;
+  readonly totalVotes: number;
+  readonly options: readonly OptionResult[];
+  readonly timestamp: string;
+}

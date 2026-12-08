@@ -1,4 +1,5 @@
 import { apiGet, apiPatch, apiPost } from '@/services/apiClient';
+import { getAppEnvironment } from '@/utils/env';
 import type {
   CreatePollPayload,
   Poll,
@@ -97,4 +98,21 @@ export async function submitVote(
     `/polls/share/${encodeURIComponent(shareId)}/votes`,
     { optionId },
   );
+}
+
+export function buildPollWebSocketUrl(shareId: string): string {
+  const { apiBaseUrl } = getAppEnvironment();
+  const originFallback =
+    typeof window !== 'undefined'
+      ? window.location.origin
+      : 'http://localhost:5173';
+  const resolved = new URL(apiBaseUrl, originFallback);
+  resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
+  const basePath = resolved.pathname.endsWith('/')
+    ? resolved.pathname.slice(0, -1)
+    : resolved.pathname;
+  resolved.pathname = `${basePath}/polls/share/${encodeURIComponent(shareId)}/ws`;
+  resolved.search = '';
+  resolved.hash = '';
+  return resolved.toString();
 }

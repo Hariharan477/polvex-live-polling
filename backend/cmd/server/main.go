@@ -12,6 +12,7 @@ import (
 
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/config"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/handlers"
+	"github.com/Hariharan477/polvex-live-polling/backend/internal/realtime"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/repository"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/router"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/services"
@@ -84,13 +85,19 @@ func run() error {
 	pollService := services.NewPollService(pollRepo)
 	pollHandler := handlers.NewPollHandler(pollService)
 
-	voteService := services.NewVoteService(
+	pubSubBroker := redisClient.PubSub()
+	voteService := services.NewVoteServiceWithPubSub(
 		pollRepo,
 		voteRepo,
 		redisClient.VoteCounters(),
+		pubSubBroker,
 		cfg.Vote.VoterHashSecret,
 	)
 	voteHandler := handlers.NewVoteHandler(voteService, cfg.Auth, cfg.Vote)
+
+	realtimeHub := realtime.NewHub(pubSubBroker, voteService, realtime.HubConfig{})
+	defer realtimeHub.Close()
+	wsHandler := handlers.NewWebSocketHandler(realtimeHub, voteService, cfg.CORSAllowedOrigins)
 
 	engine := router.NewRouter(
 		cfg,
@@ -99,6 +106,7 @@ func run() error {
 		authService,
 		pollHandler,
 		voteHandler,
+		wsHandler,
 		redisClient.Raw(),
 	)
 
@@ -131,6 +139,7 @@ func run() error {
 		return nil
 	case <-ctx.Done():
 		log.Println("Shutdown signal received; draining active connections...")
+		realtimeHub.Close()
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
