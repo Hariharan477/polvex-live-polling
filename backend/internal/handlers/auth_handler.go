@@ -1,0 +1,225 @@
+package handlers
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"net/http"
+
+	"github.com/Hariharan477/polvex-live-polling/backend/internal/config"
+	"github.com/Hariharan477/polvex-live-polling/backend/internal/middleware"
+	"github.com/Hariharan477/polvex-live-polling/backend/internal/models"
+	"github.com/Hariharan477/polvex-live-polling/backend/internal/services"
+	"github.com/gin-gonic/gin"
+)
+
+// AuthHandler handles user registration, login, logout, and session endpoints.
+type AuthHandler struct {
+	authService services.AuthService
+	authCfg     config.AuthSettings
+}
+
+// NewAuthHandler constructs an AuthHandler.
+func NewAuthHandler(authService services.AuthService, authCfg config.AuthSettings) *AuthHandler {
+	return &AuthHandler{
+		authService: authService,
+		authCfg:     authCfg,
+	}
+}
+
+// Register handles POST /api/v1/auth/register.
+func (h *AuthHandler) Register(c *gin.Context) {
+	var req models.RegisterRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse{
+			Error:      "invalid_request",
+			Message:    "Invalid JSON request payload",
+			StatusCode: http.StatusBadRequest,
+		})
+		return
+	}
+
+	user, token, err := h.authService.Register(c.Request.Context(), req)
+	if err != nil {
+		h.writeAuthError(c, err)
+		return
+	}
+
+	if err := h.setSessionCookies(c, token); err != nil {
+		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
+			Error:      "internal_server_error",
+			Message:    "Unable to initialize authentication session",
+			StatusCode: http.StatusInternalServerError,
+		})
+		return
+	}
+
+	c.JSON(http.StatusCreated, models.AuthResponse{
+		User: user.ToResponse(),
+	})
+}
+
+// Login handles POST /api/v1/auth/login.
+func (h *AuthHandler) Login(c *gin.Context) {
+	var req models.LoginRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse{
+			Error:      "invalid_request",
+			Message:    "Invalid JSON request payload",
+			StatusCode: http.StatusBadRequest,
+		})
+		return
+	}
+
+	user, token, err := h.authService.Login(c.Request.Context(), req)
+	if err != nil {
+		h.writeAuthError(c, err)
+		return
+	}
+
+	if err := h.setSessionCookies(c, token); err != nil {
+		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
+			Error:      "internal_server_error",
+			Message:    "Unable to initialize authentication session",
+			StatusCode: http.StatusInternalServerError,
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, models.AuthResponse{
+		User: user.ToResponse(),
+	})
+}
+
+// Logout handles POST /api/v1/auth/logout.
+func (h *AuthHandler) Logout(c *gin.Context) {
+	h.clearCookie(c, h.authCfg.CookieName, true)
+	h.clearCookie(c, h.authCfg.CSRFCookieName, false)
+
+	c.JSON(http.StatusOK, models.MessageResponse{
+		Message: "Logged out successfully",
+	})
+}
+
+// Me handles GET /api/v1/auth/me for authenticated sessions.
+func (h *AuthHandler) Me(c *gin.Context) {
+	userID, ok := middleware.GetAuthUserID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, models.ErrorResponse{
+			Error:      "unauthorized",
+			Message:    "Authentication is required",
+			StatusCode: http.StatusUnauthorized,
+		})
+		return
+	}
+
+	user, err := h.authService.GetUserByID(c.Request.Context(), userID)
+	if err != nil {
+		if errors.Is(err, services.ErrUserNotFound) {
+			c.JSON(http.StatusUnauthorized, models.ErrorResponse{
+				Error:      "unauthorized",
+				Message:    "Invalid or expired authentication session",
+				StatusCode: http.StatusUnauthorized,
+			})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
+			Error:      "internal_server_error",
+			Message:    "Unable to retrieve user session",
+			StatusCode: http.StatusInternalServerError,
+		})
+		return
+	}
+
+	if existingCSRF, err := c.Cookie(h.authCfg.CSRFCookieName); err != nil || existingCSRF == "" {
+		if csrfToken, genErr := generateCSRFToken(); genErr == nil {
+			h.writeCookie(c, h.authCfg.CSRFCookieName, csrfToken, int(h.authCfg.AccessTokenTTL.Seconds()), false)
+		}
+	}
+
+	c.JSON(http.StatusOK, models.AuthResponse{
+		User: user.ToResponse(),
+	})
+}
+
+func (h *AuthHandler) writeAuthError(c *gin.Context, err error) {
+	var valErr *services.ValidationError
+	if errors.As(err, &valErr) {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse{
+			Error:      "validation_error",
+			Message:    valErr.Message,
+			StatusCode: http.StatusBadRequest,
+		})
+		return
+	}
+
+	if errors.Is(err, services.ErrEmailAlreadyExists) {
+		c.JSON(http.StatusConflict, models.ErrorResponse{
+			Error:      "email_already_exists",
+			Message:    "An account with this email already exists",
+			StatusCode: http.StatusConflict,
+		})
+		return
+	}
+
+	if errors.Is(err, services.ErrInvalidCredentials) {
+		c.JSON(http.StatusUnauthorized, models.ErrorResponse{
+			Error:      "invalid_credentials",
+			Message:    "Invalid email or password",
+			StatusCode: http.StatusUnauthorized,
+		})
+		return
+	}
+
+	c.JSON(http.StatusInternalServerError, models.ErrorResponse{
+		Error:      "internal_server_error",
+		Message:    "Authentication request could not be completed",
+		StatusCode: http.StatusInternalServerError,
+	})
+}
+
+func (h *AuthHandler) setSessionCookies(c *gin.Context, jwtToken string) error {
+	csrfToken, err := generateCSRFToken()
+	if err != nil {
+		return err
+	}
+
+	maxAge := int(h.authCfg.AccessTokenTTL.Seconds())
+	h.writeCookie(c, h.authCfg.CookieName, jwtToken, maxAge, true)
+	h.writeCookie(c, h.authCfg.CSRFCookieName, csrfToken, maxAge, false)
+	return nil
+}
+
+func (h *AuthHandler) writeCookie(c *gin.Context, name, value string, maxAge int, httpOnly bool) {
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     name,
+		Value:    value,
+		Path:     "/",
+		Domain:   h.authCfg.CookieDomain,
+		MaxAge:   maxAge,
+		Secure:   h.authCfg.CookieSecure,
+		HttpOnly: httpOnly,
+		SameSite: h.authCfg.CookieSameSite,
+	})
+}
+
+func (h *AuthHandler) clearCookie(c *gin.Context, name string, httpOnly bool) {
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     name,
+		Value:    "",
+		Path:     "/",
+		Domain:   h.authCfg.CookieDomain,
+		MaxAge:   -1,
+		Secure:   h.authCfg.CookieSecure,
+		HttpOnly: httpOnly,
+		SameSite: h.authCfg.CookieSameSite,
+	})
+}
+
+func generateCSRFToken() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}

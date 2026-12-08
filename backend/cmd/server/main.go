@@ -12,6 +12,7 @@ import (
 
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/config"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/handlers"
+	"github.com/Hariharan477/polvex-live-polling/backend/internal/repository"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/router"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/services"
 	"github.com/Hariharan477/polvex-live-polling/backend/pkg/database"
@@ -54,6 +55,9 @@ func run() error {
 
 	verifyInitialConnectivity(cfg.ReadinessTimeout, dbClient, redisClient)
 
+	userRepo := repository.NewMongoUserRepository(dbClient.Database())
+	ensureUserIndexes(cfg.Mongo.ConnectTimeout, userRepo)
+
 	healthService := services.NewHealthServiceWithDependencies(
 		cfg.AppEnv,
 		cfg.Version,
@@ -62,7 +66,11 @@ func run() error {
 		redisClient,
 	)
 	healthHandler := handlers.NewHealthHandler(healthService)
-	engine := router.NewRouter(cfg, healthHandler)
+
+	authService := services.NewAuthService(userRepo, cfg.Auth)
+	authHandler := handlers.NewAuthHandler(authService, cfg.Auth)
+
+	engine := router.NewRouter(cfg, healthHandler, authHandler, authService)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -120,5 +128,17 @@ func verifyInitialConnectivity(timeout time.Duration, dbClient *database.Client,
 		log.Printf("warning: initial Redis ping failed (/api/v1/ready will report unavailable): %v", err)
 	} else {
 		log.Println("Redis connection verified")
+	}
+}
+
+func ensureUserIndexes(timeout time.Duration, userRepo repository.UserRepository) {
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	if err := userRepo.EnsureIndexes(ctx); err != nil {
+		log.Printf("warning: failed to ensure user indexes on startup: %v", err)
 	}
 }

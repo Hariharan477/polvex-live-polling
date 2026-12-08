@@ -7,15 +7,16 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// CORS applies Cross-Origin Resource Sharing headers for configured origins.
+// CORS applies exact-origin credentialed Cross-Origin Resource Sharing headers.
 func CORS(allowedOrigins []string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		origin := c.GetHeader("Origin")
-		if origin != "" && (slices.Contains(allowedOrigins, "*") || slices.Contains(allowedOrigins, origin)) {
+		if origin != "" && origin != "*" && slices.Contains(allowedOrigins, origin) {
 			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Access-Control-Allow-Credentials", "true")
 			c.Header("Vary", "Origin")
 			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization")
+			c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-CSRF-Token")
 			c.Header("Access-Control-Max-Age", "43200")
 		}
 

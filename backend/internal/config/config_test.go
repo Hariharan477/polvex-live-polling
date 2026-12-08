@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,6 +36,12 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ReadinessTimeout != 3*time.Second {
 		t.Errorf("expected ReadinessTimeout 3s, got %s", cfg.ReadinessTimeout)
 	}
+	if len(cfg.Auth.JWTSecret) < minJWTSecretLength {
+		t.Errorf("expected JWT secret length >= %d, got %d", minJWTSecretLength, len(cfg.Auth.JWTSecret))
+	}
+	if cfg.Auth.CookieSameSite != http.SameSiteLaxMode || cfg.Auth.CookieSecure {
+		t.Errorf("unexpected default auth cookie config: %+v", cfg.Auth)
+	}
 }
 
 func TestLoadInvalidPort(t *testing.T) {
@@ -44,6 +51,45 @@ func TestLoadInvalidPort(t *testing.T) {
 	if _, err := Load(); err == nil {
 		t.Fatal("expected error for invalid PORT, got nil")
 	}
+}
+
+func TestLoadAuthValidation(t *testing.T) {
+	t.Run("production requires explicit JWT_SECRET", func(t *testing.T) {
+		t.Setenv("APP_ENV", "production")
+		t.Setenv("JWT_SECRET", "")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error in production when JWT_SECRET is empty")
+		}
+	})
+
+	t.Run("short JWT_SECRET rejected", func(t *testing.T) {
+		t.Setenv("APP_ENV", "development")
+		t.Setenv("JWT_SECRET", "too-short")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error when JWT_SECRET is shorter than 32 chars")
+		}
+	})
+
+	t.Run("production defaults CookieSecure true", func(t *testing.T) {
+		t.Setenv("APP_ENV", "production")
+		t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("expected no error, got %v", err)
+		}
+		if !cfg.Auth.CookieSecure {
+			t.Fatal("expected CookieSecure to default to true in production")
+		}
+	})
+
+	t.Run("SameSite=none requires Secure=true", func(t *testing.T) {
+		t.Setenv("APP_ENV", "development")
+		t.Setenv("AUTH_COOKIE_SAMESITE", "none")
+		t.Setenv("AUTH_COOKIE_SECURE", "false")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error when SameSite=none without Secure=true")
+		}
+	})
 }
 
 func TestLoadInvalidDatabaseAndRedisConfig(t *testing.T) {

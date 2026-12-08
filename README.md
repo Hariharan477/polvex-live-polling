@@ -132,6 +132,11 @@ go run ./cmd/server
 - Runs on `http://localhost:8080` by default (configurable via `PORT`).
 - **Liveness**: `GET http://localhost:8080/api/v1/health` (always returns `200 OK` when the server is alive).
 - **Readiness**: `GET http://localhost:8080/api/v1/ready` (returns `200 OK` when MongoDB and Redis are reachable, or `503 Service Unavailable` when any required dependency is down).
+- **Authentication**:
+  - `POST /api/v1/auth/register` — Creates user account with bcrypt password hashing and issues HttpOnly JWT + CSRF cookies.
+  - `POST /api/v1/auth/login` — Authenticates credentials and issues HttpOnly JWT + CSRF cookies.
+  - `POST /api/v1/auth/logout` — Clears session cookies (CSRF-protected).
+  - `GET /api/v1/auth/me` — Returns current authenticated user profile (`401` when unauthenticated).
 
 Run backend tests and build checks:
 
@@ -169,5 +174,6 @@ npm run build
 - [x] Frontend Vite + React + strict TypeScript shell initialization
 - [x] Backend Go + Gin server, configuration, graceful shutdown & `/api/v1/health`
 - [x] MongoDB & Redis infrastructure, Docker Compose & `/api/v1/ready`
+- [x] Authentication & User Management (MongoDB, bcrypt, HS256 JWT HttpOnly cookies, CSRF & React Auth UI)
 - [ ] Real-time WebSocket polling engine
 - [ ] Production containerization & deployment configuration

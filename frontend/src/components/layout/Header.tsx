@@ -1,4 +1,5 @@
-import { Badge } from '@/components/ui';
+import { Badge, Button } from '@/components/ui';
+import type { AuthUser } from '@/types/auth';
 import type { ServiceState } from '@/types/health';
 import './Header.css';
 
@@ -6,6 +7,9 @@ export interface HeaderProps {
   readonly backendState: ServiceState;
   readonly isSidebarOpen: boolean;
   readonly onToggleSidebar: () => void;
+  readonly user: AuthUser | null;
+  readonly isLoggingOut: boolean;
+  readonly onLogout: () => void;
 }
 
 function getStatusBadgeProps(state: ServiceState): {
@@ -26,6 +30,9 @@ export function Header({
   backendState,
   isSidebarOpen,
   onToggleSidebar,
+  user,
+  isLoggingOut,
+  onLogout,
 }: HeaderProps) {
   const statusBadge = getStatusBadgeProps(backendState);
 
@@ -54,10 +61,26 @@ export function Header({
       </div>
 
       <div className="polvex-header__right">
-        <Badge tone="accent">Shell v0.1</Badge>
         <Badge tone={statusBadge.tone} showDot>
           {statusBadge.label}
         </Badge>
+
+        {user && (
+          <>
+            <div className="polvex-header__user">
+              <span className="polvex-header__user-name">{user.fullName}</span>
+              <span className="polvex-header__user-email">{user.email}</span>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={isLoggingOut}
+              onClick={onLogout}
+            >
+              {isLoggingOut ? 'Signing out...' : 'Sign out'}
+            </Button>
+          </>
+        )}
       </div>
     </header>
   );

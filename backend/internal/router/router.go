@@ -6,11 +6,17 @@ import (
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/config"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/handlers"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/middleware"
+	"github.com/Hariharan477/polvex-live-polling/backend/internal/services"
 	"github.com/gin-gonic/gin"
 )
 
 // NewRouter initializes the Gin engine with middleware and versioned API routes.
-func NewRouter(cfg *config.Config, healthHandler *handlers.HealthHandler) *gin.Engine {
+func NewRouter(
+	cfg *config.Config,
+	healthHandler *handlers.HealthHandler,
+	authHandler *handlers.AuthHandler,
+	authService services.AuthService,
+) *gin.Engine {
 	switch strings.ToLower(cfg.AppEnv) {
 	case "production":
 		gin.SetMode(gin.ReleaseMode)
@@ -31,9 +37,20 @@ func NewRouter(cfg *config.Config, healthHandler *handlers.HealthHandler) *gin.E
 	engine.NoMethod(middleware.MethodNotAllowedHandler())
 
 	v1 := engine.Group("/api/v1")
+	v1.Use(middleware.CSRFProtection(cfg.CORSAllowedOrigins, cfg.Auth.CookieName, cfg.Auth.CSRFCookieName))
 	{
 		v1.GET("/health", healthHandler.GetHealth)
 		v1.GET("/ready", healthHandler.GetReady)
+
+		if authHandler != nil && authService != nil {
+			authGroup := v1.Group("/auth")
+			{
+				authGroup.POST("/register", authHandler.Register)
+				authGroup.POST("/login", authHandler.Login)
+				authGroup.POST("/logout", authHandler.Logout)
+				authGroup.GET("/me", middleware.RequireAuth(authService, cfg.Auth.CookieName), authHandler.Me)
+			}
+		}
 	}
 
 	return engine

@@ -1,12 +1,16 @@
 import { getAppEnvironment } from '@/utils/env';
 
+const CSRF_COOKIE_NAME = 'polvex_csrf_token';
+
 export class ApiError extends Error {
   readonly status: number;
+  readonly code: string | undefined;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -15,10 +19,50 @@ export interface RequestOptions {
   readonly timeoutMs?: number;
 }
 
-const DEFAULT_TIMEOUT_MS = 5000;
+interface BackendErrorPayload {
+  readonly error?: unknown;
+  readonly message?: unknown;
+}
 
-export async function apiGet<T>(
+const DEFAULT_TIMEOUT_MS = 8000;
+
+function readCookie(name: string): string | null {
+  if (typeof document === 'undefined' || !document.cookie) {
+    return null;
+  }
+
+  const targetPrefix = `${name}=`;
+  const parts = document.cookie.split(';');
+  for (const rawPart of parts) {
+    const part = rawPart.trim();
+    if (part.startsWith(targetPrefix)) {
+      return decodeURIComponent(part.slice(targetPrefix.length));
+    }
+  }
+  return null;
+}
+
+async function parseErrorResponse(response: Response): Promise<ApiError> {
+  try {
+    const data = (await response.json()) as BackendErrorPayload;
+    const message =
+      typeof data.message === 'string' && data.message.trim().length > 0
+        ? data.message
+        : `Request failed with status ${String(response.status)}`;
+    const code = typeof data.error === 'string' ? data.error : undefined;
+    return new ApiError(message, response.status, code);
+  } catch {
+    return new ApiError(
+      `Request failed with status ${String(response.status)}`,
+      response.status,
+    );
+  }
+}
+
+async function executeRequest<T>(
+  method: 'GET' | 'POST',
   path: string,
+  body?: unknown,
   options: RequestOptions = {},
 ): Promise<T> {
   const { apiBaseUrl } = getAppEnvironment();
@@ -43,20 +87,37 @@ export async function apiGet<T>(
     controller.abort();
   }, timeoutMs);
 
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  if (method !== 'GET') {
+    const csrfToken = readCookie(CSRF_COOKIE_NAME);
+    if (csrfToken) {
+      headers['X-CSRF-Token'] = csrfToken;
+    }
+  }
+
   try {
-    const response = await fetch(`${apiBaseUrl}${normalizedPath}`, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-      },
+    const init: RequestInit = {
+      method,
+      headers,
+      credentials: 'include',
       signal: controller.signal,
-    });
+    };
+
+    if (body !== undefined) {
+      init.body = JSON.stringify(body);
+    }
+
+    const response = await fetch(`${apiBaseUrl}${normalizedPath}`, init);
 
     if (!response.ok) {
-      throw new ApiError(
-        `Request failed with status ${String(response.status)}`,
-        response.status,
-      );
+      throw await parseErrorResponse(response);
     }
 
     const payload = (await response.json()) as T;
@@ -67,4 +128,19 @@ export async function apiGet<T>(
       externalSignal.removeEventListener('abort', onExternalAbort);
     }
   }
+}
+
+export async function apiGet<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<T> {
+  return executeRequest<T>('GET', path, undefined, options);
+}
+
+export async function apiPost<T>(
+  path: string,
+  body?: unknown,
+  options: RequestOptions = {},
+): Promise<T> {
+  return executeRequest<T>('POST', path, body, options);
 }

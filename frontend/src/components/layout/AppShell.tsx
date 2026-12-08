@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { Container } from '@/components/ui';
+import type { AuthUser } from '@/types/auth';
 import type { ServiceState } from '@/types/health';
 import type { NavItem, WorkspaceSectionId } from '@/types/navigation';
 import { Header } from './Header';
@@ -11,6 +12,9 @@ export interface AppShellProps {
   readonly navItems: readonly NavItem[];
   readonly activeSection: WorkspaceSectionId;
   readonly backendState: ServiceState;
+  readonly user: AuthUser | null;
+  readonly isLoggingOut: boolean;
+  readonly onLogout: () => void;
   readonly onSelectSection: (section: WorkspaceSectionId) => void;
   readonly children: ReactNode;
 }
@@ -19,6 +23,9 @@ export function AppShell({
   navItems,
   activeSection,
   backendState,
+  user,
+  isLoggingOut,
+  onLogout,
   onSelectSection,
   children,
 }: AppShellProps) {
@@ -32,6 +39,9 @@ export function AppShell({
         onToggleSidebar={() => {
           setIsSidebarOpen((prev) => !prev);
         }}
+        user={user}
+        isLoggingOut={isLoggingOut}
+        onLogout={onLogout}
       />
 
       <div className="polvex-shell__body">

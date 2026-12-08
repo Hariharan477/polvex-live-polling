@@ -4,12 +4,14 @@ import {
   SystemStatusCard,
 } from '@/features/workspace';
 import type { UseBackendHealthReturn } from '@/hooks/useBackendHealth';
+import type { AuthUser } from '@/types/auth';
 import type { WorkspaceSectionId } from '@/types/navigation';
 import './DashboardShellPage.css';
 
 export interface DashboardShellPageProps {
   readonly activeSection: WorkspaceSectionId;
   readonly health: UseBackendHealthReturn;
+  readonly user: AuthUser | null;
   readonly onNavigate: (section: WorkspaceSectionId) => void;
 }
 
@@ -20,7 +22,7 @@ const SECTION_COPY: Record<
   overview: {
     title: 'Real-Time Audience Polling Workspace',
     summary:
-      'POLVEX frontend application shell powered by React, strict TypeScript, and Vite. Prepared for live presenter sessions, instant participant voting, and Go + Gin WebSocket streaming.',
+      'Authenticated POLVEX workspace powered by React, strict TypeScript, Go + Gin, and MongoDB JWT sessions. Ready for live poll creation and WebSocket streaming.',
   },
   presenter: {
     title: 'Presenter Studio Shell',
@@ -42,6 +44,7 @@ const SECTION_COPY: Record<
 export function DashboardShellPage({
   activeSection,
   health,
+  user,
   onNavigate,
 }: DashboardShellPageProps) {
   const current = SECTION_COPY[activeSection];
@@ -51,7 +54,9 @@ export function DashboardShellPage({
       <section className="polvex-hero" aria-labelledby="polvex-hero-title">
         <div className="polvex-hero__eyebrow">
           <Badge tone="accent">POLVEX Platform</Badge>
-          <Badge tone="neutral">Phase 2: Application Shell</Badge>
+          <Badge tone="success" showDot>
+            {user ? `Signed in as ${user.fullName}` : 'Authenticated Session'}
+          </Badge>
         </div>
 
         <h1 id="polvex-hero-title" className="polvex-hero__title">
@@ -109,7 +114,8 @@ export function DashboardShellPage({
         >
           <p>
             The frontend communicates solely with the Go + Gin REST API over
-            HTTP/JSON and never accesses MongoDB or Redis directly.
+            HTTP/JSON with credentialed HttpOnly cookies and never accesses
+            MongoDB or Redis directly.
           </p>
         </Card>
       )}

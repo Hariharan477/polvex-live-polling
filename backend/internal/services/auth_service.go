@@ -1,0 +1,246 @@
+package services
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/mail"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/Hariharan477/polvex-live-polling/backend/internal/config"
+	"github.com/Hariharan477/polvex-live-polling/backend/internal/models"
+	"github.com/Hariharan477/polvex-live-polling/backend/internal/repository"
+	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/bcrypt"
+)
+
+var (
+	// ErrValidation indicates invalid client input.
+	ErrValidation = errors.New("validation error")
+	// ErrEmailAlreadyExists indicates duplicate email registration.
+	ErrEmailAlreadyExists = errors.New("an account with this email already exists")
+	// ErrInvalidCredentials indicates failed login with a generic message.
+	ErrInvalidCredentials = errors.New("invalid email or password")
+	// ErrInvalidToken indicates a missing, malformed, or expired JWT.
+	ErrInvalidToken = errors.New("invalid or expired authentication token")
+	// ErrUserNotFound indicates the authenticated user record no longer exists.
+	ErrUserNotFound = errors.New("user not found")
+)
+
+// ValidationError wraps a user-facing validation message.
+type ValidationError struct {
+	Message string
+}
+
+func (e *ValidationError) Error() string {
+	return e.Message
+}
+
+func (e *ValidationError) Unwrap() error {
+	return ErrValidation
+}
+
+// TokenClaims defines the signed JWT payload for authenticated sessions.
+type TokenClaims struct {
+	Email string `json:"email"`
+	jwt.RegisteredClaims
+}
+
+// AuthService manages user registration, login, and JWT verification.
+type AuthService interface {
+	Register(ctx context.Context, req models.RegisterRequest) (*models.User, string, error)
+	Login(ctx context.Context, req models.LoginRequest) (*models.User, string, error)
+	GetUserByID(ctx context.Context, userID string) (*models.User, error)
+	VerifyAccessToken(tokenString string) (*TokenClaims, error)
+}
+
+type authService struct {
+	repo repository.UserRepository
+	cfg  config.AuthSettings
+	now  func() time.Time
+}
+
+// NewAuthService constructs an AuthService backed by UserRepository and AuthSettings.
+func NewAuthService(repo repository.UserRepository, cfg config.AuthSettings) AuthService {
+	return &authService{
+		repo: repo,
+		cfg:  cfg,
+		now:  func() time.Time { return time.Now().UTC() },
+	}
+}
+
+func (s *authService) Register(ctx context.Context, req models.RegisterRequest) (*models.User, string, error) {
+	fullName := strings.TrimSpace(req.FullName)
+	if len(fullName) < 2 || len(fullName) > 80 {
+		return nil, "", &ValidationError{Message: "Full name must be between 2 and 80 characters"}
+	}
+
+	email := models.NormalizeEmail(req.Email)
+	if !isValidEmail(email) {
+		return nil, "", &ValidationError{Message: "Please provide a valid email address"}
+	}
+
+	if err := validatePassword(req.Password); err != nil {
+		return nil, "", err
+	}
+
+	hashBytes, err := bcrypt.GenerateFromPassword([]byte(req.Password), s.cfg.BcryptCost)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to hash password: %w", err)
+	}
+
+	user := &models.User{
+		FullName:     fullName,
+		Email:        email,
+		PasswordHash: string(hashBytes),
+	}
+
+	if err := s.repo.Create(ctx, user); err != nil {
+		if errors.Is(err, repository.ErrDuplicateEmail) {
+			return nil, "", ErrEmailAlreadyExists
+		}
+		return nil, "", fmt.Errorf("failed to create user: %w", err)
+	}
+
+	token, err := s.issueAccessToken(user)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to issue access token: %w", err)
+	}
+
+	return user, token, nil
+}
+
+func (s *authService) Login(ctx context.Context, req models.LoginRequest) (*models.User, string, error) {
+	email := models.NormalizeEmail(req.Email)
+	if !isValidEmail(email) || strings.TrimSpace(req.Password) == "" {
+		return nil, "", &ValidationError{Message: "Email and password are required"}
+	}
+
+	user, err := s.repo.FindByEmail(ctx, email)
+	if err != nil {
+		if errors.Is(err, repository.ErrUserNotFound) {
+			return nil, "", ErrInvalidCredentials
+		}
+		return nil, "", fmt.Errorf("failed to query user: %w", err)
+	}
+
+	if cmpErr := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); cmpErr != nil {
+		return nil, "", ErrInvalidCredentials
+	}
+
+	token, err := s.issueAccessToken(user)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to issue access token: %w", err)
+	}
+
+	return user, token, nil
+}
+
+func (s *authService) GetUserByID(ctx context.Context, userID string) (*models.User, error) {
+	user, err := s.repo.FindByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, repository.ErrUserNotFound) {
+			return nil, ErrUserNotFound
+		}
+		return nil, fmt.Errorf("failed to query user by id: %w", err)
+	}
+	return user, nil
+}
+
+func (s *authService) VerifyAccessToken(tokenString string) (*TokenClaims, error) {
+	trimmed := strings.TrimSpace(tokenString)
+	if trimmed == "" {
+		return nil, ErrInvalidToken
+	}
+
+	claims := &TokenClaims{}
+	parsed, err := jwt.ParseWithClaims(
+		trimmed,
+		claims,
+		func(_ *jwt.Token) (any, error) {
+			return []byte(s.cfg.JWTSecret), nil
+		},
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithIssuer(s.cfg.JWTIssuer),
+		jwt.WithExpirationRequired(),
+		jwt.WithTimeFunc(s.now),
+	)
+	if err != nil || !parsed.Valid || strings.TrimSpace(claims.Subject) == "" {
+		return nil, ErrInvalidToken
+	}
+
+	return claims, nil
+}
+
+func (s *authService) issueAccessToken(user *models.User) (string, error) {
+	now := s.now()
+	jti, err := generateTokenID()
+	if err != nil {
+		return "", err
+	}
+
+	claims := TokenClaims{
+		Email: user.Email,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        jti,
+			Subject:   user.ID.Hex(),
+			Issuer:    s.cfg.JWTIssuer,
+			IssuedAt:  jwt.NewNumericDate(now),
+			NotBefore: jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(s.cfg.AccessTokenTTL)),
+		},
+	}
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	return token.SignedString([]byte(s.cfg.JWTSecret))
+}
+
+func generateTokenID() (string, error) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func isValidEmail(email string) bool {
+	if email == "" || len(email) > 254 || strings.ContainsAny(email, " \t\r\n") {
+		return false
+	}
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email {
+		return false
+	}
+	parts := strings.Split(email, "@")
+	if len(parts) != 2 || parts[0] == "" || !strings.Contains(parts[1], ".") {
+		return false
+	}
+	return !strings.HasPrefix(parts[1], ".") && !strings.HasSuffix(parts[1], ".")
+}
+
+func validatePassword(password string) error {
+	if len(password) < 8 {
+		return &ValidationError{Message: "Password must be at least 8 characters long"}
+	}
+	if len([]byte(password)) > 72 {
+		return &ValidationError{Message: "Password must not exceed 72 bytes"}
+	}
+
+	var hasLetter, hasDigit bool
+	for _, r := range password {
+		if unicode.IsLetter(r) {
+			hasLetter = true
+		} else if unicode.IsDigit(r) {
+			hasDigit = true
+		}
+	}
+
+	if !hasLetter || !hasDigit {
+		return &ValidationError{Message: "Password must contain at least one letter and one number"}
+	}
+	return nil
+}

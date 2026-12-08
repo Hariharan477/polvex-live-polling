@@ -2,8 +2,12 @@ package config
 
 import (
 	"bufio"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -31,6 +35,13 @@ const (
 	defaultRedisWriteTimeout = 3
 	defaultRedisPoolSize     = 20
 	defaultRedisMinIdleConns = 5
+
+	defaultJWTIssuer           = "polvex-api"
+	defaultJWTAccessTTLMinutes = 60
+	defaultAuthCookieName      = "polvex_access_token"
+	defaultCSRFCookieName      = "polvex_csrf_token"
+	defaultBcryptCost          = 12
+	minJWTSecretLength         = 32
 )
 
 // MongoSettings holds MongoDB connection and pool settings loaded from environment variables.
@@ -55,6 +66,19 @@ type RedisSettings struct {
 	MinIdleConns int
 }
 
+// AuthSettings holds JWT, password hashing, and cookie security settings.
+type AuthSettings struct {
+	JWTSecret      string
+	JWTIssuer      string
+	AccessTokenTTL time.Duration
+	CookieName     string
+	CSRFCookieName string
+	CookieSecure   bool
+	CookieSameSite http.SameSite
+	CookieDomain   string
+	BcryptCost     int
+}
+
 // Config holds validated application configuration loaded from environment variables.
 type Config struct {
 	AppEnv             string
@@ -68,6 +92,7 @@ type Config struct {
 	ReadinessTimeout   time.Duration
 	Mongo              MongoSettings
 	Redis              RedisSettings
+	Auth               AuthSettings
 }
 
 // Load reads optional .env files and resolves configuration from environment variables.
@@ -112,6 +137,11 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	authCfg, err := loadAuthSettings(appEnv)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		AppEnv:             appEnv,
 		Port:               port,
@@ -124,7 +154,114 @@ func Load() (*Config, error) {
 		ReadinessTimeout:   time.Duration(readinessSec) * time.Second,
 		Mongo:              mongoCfg,
 		Redis:              redisCfg,
+		Auth:               authCfg,
 	}, nil
+}
+
+func loadAuthSettings(appEnv string) (AuthSettings, error) {
+	isProduction := strings.EqualFold(appEnv, "production")
+
+	jwtSecret := strings.TrimSpace(getEnv("JWT_SECRET", ""))
+	if jwtSecret == "" {
+		if isProduction {
+			return AuthSettings{}, errors.New("JWT_SECRET environment variable is required in production")
+		}
+		ephemeral, err := generateEphemeralSecret()
+		if err != nil {
+			return AuthSettings{}, fmt.Errorf("failed to generate ephemeral development JWT secret: %w", err)
+		}
+		jwtSecret = ephemeral
+		log.Println("warning: JWT_SECRET not set; using ephemeral random secret for this non-production process")
+	} else if len(jwtSecret) < minJWTSecretLength {
+		return AuthSettings{}, fmt.Errorf("JWT_SECRET must be at least %d characters long", minJWTSecretLength)
+	}
+
+	issuer := strings.TrimSpace(getEnv("JWT_ISSUER", defaultJWTIssuer))
+	if issuer == "" {
+		return AuthSettings{}, errors.New("JWT_ISSUER cannot be empty")
+	}
+
+	ttlMinutes, err := parsePositiveInt("JWT_ACCESS_TTL_MINUTES", defaultJWTAccessTTLMinutes)
+	if err != nil {
+		return AuthSettings{}, err
+	}
+
+	cookieName := strings.TrimSpace(getEnv("AUTH_COOKIE_NAME", defaultAuthCookieName))
+	if cookieName == "" {
+		return AuthSettings{}, errors.New("AUTH_COOKIE_NAME cannot be empty")
+	}
+
+	csrfCookieName := strings.TrimSpace(getEnv("CSRF_COOKIE_NAME", defaultCSRFCookieName))
+	if csrfCookieName == "" {
+		return AuthSettings{}, errors.New("CSRF_COOKIE_NAME cannot be empty")
+	}
+
+	cookieSecure, err := parseBool("AUTH_COOKIE_SECURE", isProduction)
+	if err != nil {
+		return AuthSettings{}, err
+	}
+
+	sameSite, err := parseSameSite(getEnv("AUTH_COOKIE_SAMESITE", "lax"))
+	if err != nil {
+		return AuthSettings{}, err
+	}
+
+	if sameSite == http.SameSiteNoneMode && !cookieSecure {
+		return AuthSettings{}, errors.New("AUTH_COOKIE_SECURE must be true when AUTH_COOKIE_SAMESITE=none")
+	}
+
+	bcryptCost, err := parsePositiveInt("BCRYPT_COST", defaultBcryptCost)
+	if err != nil {
+		return AuthSettings{}, err
+	}
+	if bcryptCost < 10 || bcryptCost > 16 {
+		return AuthSettings{}, fmt.Errorf("BCRYPT_COST (%d) must be between 10 and 16", bcryptCost)
+	}
+
+	return AuthSettings{
+		JWTSecret:      jwtSecret,
+		JWTIssuer:      issuer,
+		AccessTokenTTL: time.Duration(ttlMinutes) * time.Minute,
+		CookieName:     cookieName,
+		CSRFCookieName: csrfCookieName,
+		CookieSecure:   cookieSecure,
+		CookieSameSite: sameSite,
+		CookieDomain:   strings.TrimSpace(getEnv("AUTH_COOKIE_DOMAIN", "")),
+		BcryptCost:     bcryptCost,
+	}, nil
+}
+
+func generateEphemeralSecret() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func parseBool(key string, fallback bool) (bool, error) {
+	raw, exists := os.LookupEnv(key)
+	if !exists || strings.TrimSpace(raw) == "" {
+		return fallback, nil
+	}
+	val, err := strconv.ParseBool(strings.TrimSpace(raw))
+	if err != nil {
+		return false, fmt.Errorf("invalid %s value %q: must be a boolean", key, raw)
+	}
+	return val, nil
+}
+
+func parseSameSite(raw string) (http.SameSite, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "lax":
+		return http.SameSiteLaxMode, nil
+	case "strict":
+		return http.SameSiteStrictMode, nil
+	case "none":
+		return http.SameSiteNoneMode, nil
+	default:
+		return 0, fmt.Errorf("invalid AUTH_COOKIE_SAMESITE value %q: must be lax, strict, or none", raw)
+	}
 }
 
 func loadMongoSettings() (MongoSettings, error) {
