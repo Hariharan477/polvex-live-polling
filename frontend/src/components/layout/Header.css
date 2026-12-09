@@ -48,7 +48,7 @@
 .polvex-header__brand-btn {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: 0.625rem;
   padding: 0;
   border: none;
   background: transparent;
@@ -68,10 +68,12 @@
 }
 
 .polvex-header__logo {
-  width: 2.125rem;
-  height: 2.125rem;
+  width: 2rem;
+  height: 2rem;
   display: block;
   object-fit: contain;
+  background: transparent;
+  border: none;
   flex-shrink: 0;
 }
 

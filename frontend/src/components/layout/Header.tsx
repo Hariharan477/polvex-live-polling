@@ -63,9 +63,6 @@ export function Header({
           />
           <span className="polvex-header__brand-text">
             <span className="polvex-header__title">POLVEX</span>
-            <span className="polvex-header__tagline">
-              Live Audience Polling
-            </span>
           </span>
         </button>
 
