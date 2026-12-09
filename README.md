@@ -6,7 +6,7 @@
 
 ## Key Features
 
-- **Workspace & Poll Lifecycle Management**: Create polls with 2–10 custom options, preview participant views live, edit open polls, manually close polls, configure optional expirations, and track total polls, active/closed counts, recent activity, and aggregate votes from a real-time dashboard (`GET /api/v1/polls/summary`).
+- **Workspace & Poll Lifecycle Management**: Create polls with 2–10 custom options, preview participant views live, edit open polls, manually close polls, soft-delete closed or expired polls (`DELETE /api/v1/polls/:id`), configure optional expirations, and track total polls, active/closed counts, recent activity, and aggregate votes from a real-time dashboard (`GET /api/v1/polls/summary`).
 - **Authentication & Session Security**: Email/password registration and login (`bcrypt`), Google Identity Services Sign-In (`POST /api/v1/auth/google`), short-lived `HttpOnly` JWT cookies, Redis-backed token revocation (`jti`) on logout, double-submit CSRF protection, and configurable shared cookie domains.
 - **Anonymous Public Voting**: Visitors vote on `/share/:shareId` without registering, identified by a cryptographically random `HttpOnly` cookie (`polvex_voter_id`) hashed with HMAC-SHA256 before persistence and enforced with a MongoDB unique compound index (`pollId` + `voterIdentifierHash`).
 - **Real-Time Results Streaming**: WebSocket endpoint `GET /api/v1/polls/share/:shareId/ws` backed by per-poll Redis Pub/Sub rooms, subscribe-before-snapshot race protection, `Ping`/`Pong` heartbeats, automatic Redis reconnect + MongoDB counter reconciliation, and exponential-backoff WebSocket reconnection with HTTP fallback on the React client.
@@ -17,7 +17,7 @@
 
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
-| **Frontend** | React 19 + TypeScript + Vite | SPA client hosted on Vercel with SPA rewrite support |
+| **Frontend** | React 19 + TypeScript + Vite | SPA client hosted on Vercel with SPA fallback and `/api/v1/*` proxy rewrite |
 | **Backend** | Go + Gin + `gorilla/websocket` | REST API, CSRF/CORS middleware, rate limiting, and WebSocket streaming |
 | **Database** | MongoDB (Local Docker / MongoDB Atlas) | Authoritative storage for users, polls, and unique vote records |
 | **Realtime & Cache** | Redis (Local Docker / Redis Cloud TLS) | Atomic Lua vote counters, Pub/Sub fan-out (`polvex:poll:<id>:updates`), JWT revocations, and rate limits |
@@ -25,12 +25,14 @@
 ```mermaid
 flowchart LR
     Client["React SPA (Vercel)"]
+    VercelProxy["Vercel Proxy (/api/v1/*)"]
     API["Go + Gin API & WS Hub (Render)"]
     Redis["Redis Cloud (Counters, Pub/Sub, Revocations)"]
     Mongo["MongoDB Atlas (Authoritative Store)"]
 
-    Client -- "HTTPS JSON (HttpOnly JWT/Voter + X-CSRF-Token)" --> API
-    Client <-- "WSS /api/v1/polls/share/:shareId/ws" --> API
+    Client -- "HTTPS JSON (/api/v1 + HttpOnly Cookies + X-CSRF-Token)" --> VercelProxy
+    VercelProxy -- "HTTPS API Proxy" --> API
+    Client <-- "Direct WSS (/api/v1/polls/share/:shareId/ws)" --> API
     API -- "Read/Write + Indexes" --> Mongo
     API <-- "Lua Counters + Pub/Sub + Revocations" --> Redis
 ```
@@ -42,21 +44,22 @@ flowchart LR
 ```text
 Polvex/
 ├── frontend/                  # React + TypeScript + Vite client application
+│   ├── public/
+│   │   └── assets/branding/   # Official POLVEX logo and favicon assets
 │   ├── src/
 │   │   ├── components/
 │   │   │   ├── auth/          # ProtectedRoute, GoogleSignInButton
 │   │   │   ├── layout/        # AppShell, Header, Sidebar
-│   │   │   └── ui/            # Badge, Button, Card, Container, FormField
+│   │   │   └── ui/            # Badge, Button, Card, ConfirmDialog, Container, FormField
 │   │   ├── context/           # AuthContext
-│   │   ├── features/
-│   │   │   └── workspace/     # SystemStatusCard (dev/admin diagnostics)
-│   │   ├── hooks/             # useAuth, useBackendHealth, usePollRealtime
-│   │   ├── pages/             # Login, Signup, DashboardShell, CreatePoll, MyPolls, PollDetails, PublicPoll
-│   │   ├── services/          # apiClient, authService, healthService, pollService
+│   │   ├── hooks/             # useAuth, usePollRealtime
+│   │   ├── pages/             # Login, Signup, DashboardShell, CreatePoll, MyPolls, PollDetails, PollOwnerResults, PublicPoll
+│   │   ├── services/          # apiClient, authService, pollService
 │   │   ├── styles/            # Centralized light-lavender design tokens & global CSS
-│   │   ├── types/             # TypeScript API, auth, poll, and navigation contracts
-│   │   └── utils/             # env helpers, share URL formatting
-│   ├── vercel.json            # Vercel SPA rewrite configuration
+│   │   ├── types/             # TypeScript API, auth, poll, Google, and navigation contracts
+│   │   └── utils/             # env helpers, share URL formatting, user display helpers
+│   ├── tests/                 # WebSocket & environment URL unit tests (wsUrl.test.mjs)
+│   ├── vercel.json            # Vercel /api/v1 proxy & SPA fallback rewrite configuration
 │   ├── .env.example           # Frontend environment variable template
 │   └── package.json
 ├── backend/                   # Go + Gin API and WebSocket server
@@ -140,17 +143,24 @@ Do **not** commit real secrets or `.env` files to source control. Always copy `.
   - `REDIS_TLS_ENABLED=false`
 - **Frontend**:
   - `VITE_API_BASE_URL=http://localhost:8080/api/v1`
+  - `VITE_WS_BASE_URL=ws://localhost:8080/api/v1`
   - `VITE_GOOGLE_CLIENT_ID=<your-oauth-web-client-id>`
 
 ### Production Reference (Variable Names Only)
 
 #### Frontend (Vercel)
 
+```env
+VITE_API_BASE_URL=/api/v1
+VITE_WS_BASE_URL=wss://polvex-api.onrender.com/api/v1
+VITE_GOOGLE_CLIENT_ID=<your-google-client-id>
+```
+
 | Variable | Description |
 | :--- | :--- |
-| `VITE_API_BASE_URL` | Deployed backend API URL ending in `/api/v1` (also drives `wss://` WebSocket URLs) |
+| `VITE_API_BASE_URL` | Set to `/api/v1` in production so HTTP REST requests use the Vercel same-origin proxy (does **not** determine the WebSocket URL) |
+| `VITE_WS_BASE_URL` | Controls the direct `wss://` WebSocket connection to the Render backend (`wss://polvex-api.onrender.com/api/v1` in production; defaults to `ws://localhost:8080/api/v1` in dev) |
 | `VITE_GOOGLE_CLIENT_ID` | Google OAuth 2.0 Web Client ID (must match backend `GOOGLE_CLIENT_ID`) |
-| `VITE_ENABLE_DIAGNOSTICS` | Optional; keep unset or `false` in production so internal diagnostics stay hidden |
 
 #### Backend (Render)
 
@@ -164,31 +174,33 @@ Do **not** commit real secrets or `.env` files to source control. Always copy `.
 
 ---
 
-## Authentication & Cross-Origin Cookie Architecture
+## Authentication & Cookie Architecture
 
 - User passwords are hashed with `bcrypt` (`BCRYPT_COST=12`).
 - Google Sign-In uses Google Identity Services in the browser and verifies ID tokens server-side (`google.golang.org/api/idtoken`) for signature, issuer, expiry, audience (`GOOGLE_CLIENT_ID`), and `email_verified`, using `sub` as the stable provider ID without silently merging existing local accounts.
 - On sign-in, the backend sets:
   - `polvex_access_token`: `HttpOnly`, `Secure` (production), signed HS256 JWT (`15m` default TTL) with `jti` checked against Redis revocations on every protected request.
-  - `polvex_csrf_token`: Double-submit CSRF token checked against `X-CSRF-Token` on all mutating (`POST` / `PATCH`) requests alongside strict `Origin`/`Referer` validation.
-  - Response header `X-CSRF-Token` (exposed via CORS `Access-Control-Expose-Headers`) allows cross-origin frontends to store the token cleanly without widening CORS to wildcards.
+  - `polvex_csrf_token`: Double-submit CSRF token checked against `X-CSRF-Token` on all mutating (`POST` / `PATCH` / `DELETE`) requests alongside strict `Origin`/`Referer` validation.
+  - Response header `X-CSRF-Token` (exposed via CORS `Access-Control-Expose-Headers`) allows the frontend to refresh and attach the CSRF token cleanly.
 
-### Deployment Cookie Domain Tradeoffs
+### Vercel Proxy & WebSocket Transport Behavior
 
-1. **Recommended Production Setup — Shared Apex Domain (`app.<domain>` + `api.<domain>`)**:
-   - Configure `AUTH_COOKIE_DOMAIN=.<domain>`, `CSRF_COOKIE_DOMAIN=.<domain>`, `AUTH_COOKIE_SECURE=true`, and `AUTH_COOKIE_SAMESITE=lax`.
-   - Browsers treat frontend and backend as **first-party / same-site**, ensuring reliable cookies across Chrome, Firefox, Safari ITP, and WebSockets without third-party cookie blocking.
-2. **Alternative Free-Subdomain Deployment (`<app>.vercel.app` + `<api>.onrender.com`)**:
-   - Because `.vercel.app` and `.onrender.com` are on the Public Suffix List, `SameSite=Lax` cookies will **not** be sent cross-origin.
-   - You must set `AUTH_COOKIE_SAMESITE=none`, `AUTH_COOKIE_SECURE=true`, leave `AUTH_COOKIE_DOMAIN` empty, and rely on the CORS-exposed `X-CSRF-Token` header rather than `document.cookie` alone.
-   - **Tradeoff**: Privacy-strict browsers (Safari ITP, Brave Shields, Chrome third-party cookie restrictions) may still block `SameSite=None` third-party cookies on separate PSL domains. Prefer a shared custom apex domain for full cross-browser compatibility.
+1. **Same-Origin HTTP API via Vercel Proxy**:
+   - In production, the React app sends all REST requests (`auth`, `polls`, `votes`, `results`) to `/api/v1/*` on the Vercel domain, which `frontend/vercel.json` proxies to `https://polvex-api.onrender.com/api/v1/*`.
+   - Because REST traffic stays same-origin with the Vercel frontend, `HttpOnly` session/voter cookies (`polvex_access_token`, `polvex_voter_id`) and the double-submit `polvex_csrf_token` cookie behave as same-origin cookies across browsers without relying on third-party cross-site cookies.
+2. **Direct Render WebSocket Connections**:
+   - WebSocket requests through the Vercel external rewrite do not complete HTTP upgrades, so `buildPollWebSocketUrl()` reads `VITE_WS_BASE_URL` (`wss://polvex-api.onrender.com/api/v1` in production) and opens WebSockets directly against Render.
+   - Public poll WebSocket upgrades (`GET /api/v1/polls/share/:shareId/ws`) validate the exact frontend `Origin` against `CORS_ALLOWED_ORIGINS` and stream non-sensitive public result snapshots/updates without requiring auth cookies.
+3. **Cookie Settings**:
+   - With same-origin Vercel proxying or a shared apex domain (`app.<domain>` + `api.<domain>`), configure `AUTH_COOKIE_SECURE=true` and `AUTH_COOKIE_SAMESITE=lax` (and `AUTH_COOKIE_DOMAIN=.<domain>` / `CSRF_COOKIE_DOMAIN=.<domain>` when sharing across subdomains).
+   - If the frontend ever calls a separate PSL backend domain directly without proxying (`SameSite=None`), privacy-strict browsers may restrict third-party cookies.
 
 ---
 
 ## WebSocket & Redis Event Flow
 
-1. A viewer opens `/share/:shareId`. The React client fetches initial poll metadata (`GET /api/v1/polls/share/:shareId`) and results (`GET /api/v1/polls/share/:shareId/results`), receiving an anonymous `HttpOnly` `polvex_voter_id` cookie.
-2. Once loaded, `usePollRealtime` connects to `GET /api/v1/polls/share/:shareId/ws` (`wss://` in HTTPS production).
+1. A viewer opens `/share/:shareId`. The React client fetches initial poll metadata (`GET /api/v1/polls/share/:shareId`) and results (`GET /api/v1/polls/share/:shareId/results`) over `/api/v1`, receiving an anonymous `HttpOnly` `polvex_voter_id` cookie.
+2. Once loaded, `usePollRealtime` resolves the WebSocket URL via `VITE_WS_BASE_URL` (`wss://polvex-api.onrender.com/api/v1/polls/share/:shareId/ws` in production) and connects directly to Render.
 3. On upgrade, `WebSocketHandler` validates the exact `Origin` and `shareId`, then `realtime.Hub`:
    - Subscribes to `polvex:poll:<pollId>:updates` in Redis Pub/Sub **first**.
    - Registers the client's buffered outbound channel (`64` events) before querying MongoDB/Redis.
@@ -217,6 +229,7 @@ Do **not** commit real secrets or `.env` files to source control. Always copy `.
 | `GET /api/v1/polls/:id` | Owner JWT | Poll details for creator |
 | `PATCH /api/v1/polls/:id` | Owner + CSRF | Edit open poll |
 | `PATCH /api/v1/polls/:id/close` | Owner + CSRF | Close poll immediately |
+| `DELETE /api/v1/polls/:id` | Owner + CSRF | Soft-delete closed or expired poll (`deletedAt`, `409 Conflict` if active; preserves historical vote records and attempts Redis counter cleanup) |
 | `GET /api/v1/polls/share/:shareId` | Public | Public poll payload + sets anonymous voter cookie |
 | `GET /api/v1/polls/share/:shareId/results` | Public | Current vote counts, percentages & `hasVoted` state |
 | `POST /api/v1/polls/share/:shareId/votes` | Voter + CSRF | Cast vote (rate-limited, `409 Conflict` on duplicate/closed) |
@@ -247,6 +260,7 @@ POLVEX_RUN_INTEGRATION_TESTS=true go test -v -count=1 ./internal/repository ./pk
 ```bash
 cd frontend
 npm ci
+node --test tests/wsUrl.test.mjs
 npm run typecheck
 npm run lint
 npm run build
@@ -275,8 +289,8 @@ npm run build
    - **Install Command**: `npm ci`
    - **Build Command**: `npm run build`
    - **Output Directory**: `dist`
-   - [frontend/vercel.json](frontend/vercel.json) handles SPA rewrites for `/login`, `/signup`, `/dashboard`, `/polls`, `/polls/new`, `/polls/:id`, and `/share/:shareId`.
-   - Set `VITE_API_BASE_URL` and `VITE_GOOGLE_CLIENT_ID`.
+   - [frontend/vercel.json](frontend/vercel.json) proxies `/api/v1/:path*` to `https://polvex-api.onrender.com/api/v1/:path*` and handles SPA fallback rewrites (`/((?!assets/|api/).*)` → `/index.html`) for `/login`, `/signup`, `/dashboard`, `/polls`, `/polls/new`, `/polls/:id`, `/polls/:id/results`, and `/share/:shareId`.
+   - Set `VITE_API_BASE_URL=/api/v1`, `VITE_WS_BASE_URL=wss://polvex-api.onrender.com/api/v1`, and `VITE_GOOGLE_CLIENT_ID`.
 5. **Google Cloud Console**:
    - Add the production frontend HTTPS URL under **Authorized JavaScript origins** (never add client secrets to `frontend/` or Git).
 
