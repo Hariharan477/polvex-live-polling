@@ -2,6 +2,7 @@ import { Badge, Button } from '@/components/ui';
 import type { AuthUser } from '@/types/auth';
 import type { ServiceState } from '@/types/health';
 import type { WorkspaceSectionId } from '@/types/navigation';
+import { getAppEnvironment } from '@/utils/env';
 import './Header.css';
 
 export interface HeaderProps {
@@ -59,6 +60,7 @@ export function Header({
   isLoggingOut,
   onLogout,
 }: HeaderProps) {
+  const { diagnosticsEnabled } = getAppEnvironment();
   const statusBadge = getStatusBadgeProps(backendState);
 
   return (
@@ -112,9 +114,11 @@ export function Header({
       </div>
 
       <div className="polvex-header__right">
-        <Badge tone={statusBadge.tone} showDot>
-          {statusBadge.label}
-        </Badge>
+        {diagnosticsEnabled && (
+          <Badge tone={statusBadge.tone} showDot>
+            {statusBadge.label}
+          </Badge>
+        )}
 
         {user && (
           <>

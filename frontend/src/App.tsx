@@ -13,8 +13,14 @@ import { PublicPollPage } from '@/pages/PublicPollPage';
 import { SignupPage } from '@/pages/SignupPage';
 import type { AppRoute } from '@/types/auth';
 import type { NavItem, WorkspaceSectionId } from '@/types/navigation';
+import { getAppEnvironment } from '@/utils/env';
 
-const NAV_ITEMS: readonly NavItem[] = [
+const BASE_NAV_ITEMS: readonly NavItem[] = [
+  {
+    id: 'overview',
+    label: 'Dashboard',
+    description: 'Workspace summary and recent polls',
+  },
   {
     id: 'polls',
     label: 'My Polls',
@@ -25,17 +31,13 @@ const NAV_ITEMS: readonly NavItem[] = [
     label: 'Create Poll',
     description: 'Author a new audience poll',
   },
-  {
-    id: 'overview',
-    label: 'Overview',
-    description: 'Platform shell and workspace overview',
-  },
-  {
-    id: 'diagnostics',
-    label: 'API Diagnostics',
-    description: 'Go + Gin health check status',
-  },
 ];
+
+const DIAGNOSTICS_NAV_ITEM: NavItem = {
+  id: 'diagnostics',
+  label: 'Service Diagnostics',
+  description: 'Authorized health diagnostics',
+};
 
 function resolveRouteFromPathname(pathname: string): AppRoute {
   if (pathname === '/signup') {
@@ -43,6 +45,9 @@ function resolveRouteFromPathname(pathname: string): AppRoute {
   }
   if (pathname === '/login') {
     return { name: 'login' };
+  }
+  if (pathname === '/dashboard' || pathname === '/') {
+    return { name: 'dashboard' };
   }
   if (pathname === '/polls/new') {
     return { name: 'create-poll' };
@@ -62,7 +67,7 @@ function resolveRouteFromPathname(pathname: string): AppRoute {
       return { name: 'public-share', shareId };
     }
   }
-  return { name: 'polls' };
+  return { name: 'dashboard' };
 }
 
 function routeToPath(route: AppRoute): string {
@@ -98,8 +103,12 @@ function routeToSection(route: AppRoute): WorkspaceSectionId {
 }
 
 function AppContent() {
+  const { diagnosticsEnabled } = getAppEnvironment();
   const { status, user, isAuthenticated, logout } = useAuth();
   const health = useBackendHealth();
+  const navItems = diagnosticsEnabled
+    ? [...BASE_NAV_ITEMS, DIAGNOSTICS_NAV_ITEM]
+    : BASE_NAV_ITEMS;
   const [route, setRoute] = useState<AppRoute>(() =>
     resolveRouteFromPathname(window.location.pathname),
   );
@@ -131,7 +140,7 @@ function AppContent() {
       status === 'authenticated' &&
       (route.name === 'login' || route.name === 'signup')
     ) {
-      navigate({ name: 'polls' });
+      navigate({ name: 'dashboard' });
     }
   }, [status, route.name, navigate]);
 
@@ -157,7 +166,7 @@ function AppContent() {
 
   const handleSelectSection = useCallback(
     (section: WorkspaceSectionId) => {
-      if (section === 'diagnostics') {
+      if (section === 'diagnostics' && diagnosticsEnabled) {
         setDiagnosticsMode(true);
         if (route.name !== 'dashboard') {
           setRoute({ name: 'dashboard' });
@@ -177,6 +186,7 @@ function AppContent() {
           navigate({ name: 'create-poll' });
           break;
         case 'overview':
+        case 'diagnostics':
           navigate({ name: 'dashboard' });
           break;
         case 'poll-details':
@@ -184,7 +194,7 @@ function AppContent() {
           break;
       }
     },
-    [navigate, route.name],
+    [diagnosticsEnabled, navigate, route.name],
   );
 
   // Public shared poll route is accessible without authentication.
@@ -193,7 +203,7 @@ function AppContent() {
       <PublicPollPage
         shareId={route.shareId}
         onGoHome={() => {
-          navigate(isAuthenticated ? { name: 'polls' } : { name: 'login' });
+          navigate(isAuthenticated ? { name: 'dashboard' } : { name: 'login' });
         }}
       />
     );
@@ -216,7 +226,7 @@ function AppContent() {
           navigate({ name: 'signup' });
         }}
         onAuthenticated={() => {
-          navigate({ name: 'polls' });
+          navigate({ name: 'dashboard' });
         }}
       />
     );
@@ -239,20 +249,21 @@ function AppContent() {
           navigate({ name: 'login' });
         }}
         onAuthenticated={() => {
-          navigate({ name: 'polls' });
+          navigate({ name: 'dashboard' });
         }}
       />
     );
   }
 
-  const activeSection: WorkspaceSectionId = diagnosticsMode
-    ? 'diagnostics'
-    : routeToSection(route);
+  const activeSection: WorkspaceSectionId =
+    diagnosticsMode && diagnosticsEnabled
+      ? 'diagnostics'
+      : routeToSection(route);
 
   return (
     <ProtectedRoute onUnauthenticated={handleUnauthenticated}>
       <AppShell
-        navItems={NAV_ITEMS}
+        navItems={navItems}
         activeSection={activeSection}
         backendState={health.state}
         user={user}
@@ -308,6 +319,12 @@ function AppContent() {
             health={health}
             user={user}
             onNavigate={handleSelectSection}
+            onSelectPoll={(pollId) => {
+              navigate({ name: 'poll-details', pollId });
+            }}
+            onOpenPublicShare={(shareId) => {
+              navigate({ name: 'public-share', shareId });
+            }}
           />
         )}
       </AppShell>

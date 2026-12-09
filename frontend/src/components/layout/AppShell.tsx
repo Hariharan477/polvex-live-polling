@@ -62,8 +62,8 @@ export function AppShell({
 
           <Container>
             <footer className="polvex-shell__footer">
-              <span>POLVEX Real-Time Audience Polling Platform</span>
-              <span>React + TypeScript · Go + Gin · MongoDB · Redis</span>
+              <span>POLVEX</span>
+              <span>Real-Time Audience Polling</span>
             </footer>
           </Container>
         </main>

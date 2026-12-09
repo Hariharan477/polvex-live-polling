@@ -91,6 +91,28 @@ type PollListResponse struct {
 	TotalPages int            `json:"totalPages"`
 }
 
+// RecentPollSummary summarizes a user's poll with its authoritative vote count for the dashboard.
+type RecentPollSummary struct {
+	ID          string     `json:"id"`
+	ShareID     string     `json:"shareId"`
+	Question    string     `json:"question"`
+	Status      string     `json:"status"`
+	IsExpired   bool       `json:"isExpired"`
+	OptionCount int        `json:"optionCount"`
+	TotalVotes  int64      `json:"totalVotes"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
+}
+
+// PollSummaryResponse aggregates workspace metrics for the authenticated creator.
+type PollSummaryResponse struct {
+	TotalPolls  int64               `json:"totalPolls"`
+	ActivePolls int64               `json:"activePolls"`
+	ClosedPolls int64               `json:"closedPolls"`
+	TotalVotes  int64               `json:"totalVotes"`
+	RecentPolls []RecentPollSummary `json:"recentPolls"`
+}
+
 // CreatePollRequest defines the payload for POST /api/v1/polls.
 type CreatePollRequest struct {
 	Question    string   `json:"question"`

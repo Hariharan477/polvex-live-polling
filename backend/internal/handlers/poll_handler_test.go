@@ -72,6 +72,18 @@ func (s *stubPollRepo) ListByCreator(_ context.Context, creatorID string, page, 
 	}
 	return matching[start:end], total, nil
 }
+func (s *stubPollRepo) ListAllByCreator(_ context.Context, creatorID string) ([]models.Poll, error) {
+	var matching []models.Poll
+	for _, p := range s.polls {
+		if p.CreatorID.Hex() == creatorID {
+			matching = append(matching, p)
+		}
+	}
+	sort.Slice(matching, func(i, j int) bool {
+		return matching[i].CreatedAt.After(matching[j].CreatedAt)
+	})
+	return matching, nil
+}
 func (s *stubPollRepo) Update(_ context.Context, poll *models.Poll) error {
 	existing, ok := s.polls[poll.ID.Hex()]
 	if !ok || existing.CreatorID != poll.CreatorID {
@@ -142,6 +154,7 @@ func TestPollHandlersEndToEnd(t *testing.T) {
 	{
 		protected.POST("", pollHandler.Create)
 		protected.GET("", pollHandler.ListMine)
+		protected.GET("/summary", pollHandler.GetSummary)
 		protected.GET("/:id", pollHandler.GetByID)
 		protected.PATCH("/:id", pollHandler.Update)
 		protected.PATCH("/:id/close", pollHandler.Close)
@@ -239,5 +252,30 @@ func TestPollHandlersEndToEnd(t *testing.T) {
 	}
 	if closedBody.Poll.Status != models.PollStatusClosed {
 		t.Fatalf("expected status 'closed', got %q", closedBody.Poll.Status)
+	}
+
+	// 7. Authenticated summary endpoint returns exact creator metrics; unauthenticated returns 401
+	unauthSummaryReq := httptest.NewRequest(http.MethodGet, "/api/v1/polls/summary", nil)
+	unauthSummaryRec := httptest.NewRecorder()
+	engine.ServeHTTP(unauthSummaryRec, unauthSummaryReq)
+	if unauthSummaryRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on unauthenticated /polls/summary, got %d", unauthSummaryRec.Code)
+	}
+
+	sumReq := httptest.NewRequest(http.MethodGet, "/api/v1/polls/summary", nil)
+	sumReq.AddCookie(cookieA)
+	sumRec := httptest.NewRecorder()
+	engine.ServeHTTP(sumRec, sumReq)
+	if sumRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on authenticated /polls/summary, got %d (%s)", sumRec.Code, sumRec.Body.String())
+	}
+	var sumBody struct {
+		Summary models.PollSummaryResponse `json:"summary"`
+	}
+	if err := json.Unmarshal(sumRec.Body.Bytes(), &sumBody); err != nil {
+		t.Fatalf("decode summary failed: %v", err)
+	}
+	if sumBody.Summary.TotalPolls != 1 || sumBody.Summary.ClosedPolls != 1 || len(sumBody.Summary.RecentPolls) != 1 {
+		t.Fatalf("unexpected creator A summary: %+v", sumBody.Summary)
 	}
 }

@@ -33,6 +33,8 @@ func NewRouter(
 
 	engine := gin.New()
 	engine.HandleMethodNotAllowed = true
+	// Disable trusting spoofable X-Forwarded-* headers unless TRUSTED_PROXIES is configured.
+	_ = engine.SetTrustedProxies(cfg.TrustedProxies)
 
 	engine.Use(gin.Logger())
 	engine.Use(middleware.JSONRecovery())
@@ -88,6 +90,7 @@ func NewRouter(
 				{
 					protectedPolls.POST("", pollHandler.Create)
 					protectedPolls.GET("", pollHandler.ListMine)
+					protectedPolls.GET("/summary", pollHandler.GetSummary)
 					protectedPolls.GET("/:id", pollHandler.GetByID)
 					protectedPolls.PATCH("/:id", pollHandler.Update)
 					protectedPolls.PATCH("/:id/close", pollHandler.Close)

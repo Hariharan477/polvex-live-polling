@@ -5,6 +5,7 @@ import type {
   Poll,
   PollListResponse,
   PollResults,
+  PollSummary,
   PublicPoll,
   SubmitVoteResponse,
   UpdatePollPayload,
@@ -20,6 +21,20 @@ interface PublicPollEnvelope {
 
 interface PollResultsEnvelope {
   readonly results: PollResults;
+}
+
+interface PollSummaryEnvelope {
+  readonly summary: PollSummary;
+}
+
+export async function getPollSummary(
+  signal?: AbortSignal,
+): Promise<PollSummary> {
+  const res = await apiGet<PollSummaryEnvelope>(
+    '/polls/summary',
+    signal ? { signal } : undefined,
+  );
+  return res.summary;
 }
 
 export async function createPoll(payload: CreatePollPayload): Promise<Poll> {
@@ -102,16 +117,16 @@ export async function submitVote(
 
 export function buildPollWebSocketUrl(shareId: string): string {
   const { apiBaseUrl } = getAppEnvironment();
-  const originFallback =
-    typeof window !== 'undefined'
-      ? window.location.origin
-      : 'http://localhost:5173';
-  const resolved = new URL(apiBaseUrl, originFallback);
+  const basePathPrefix = '/polls/share/' + encodeURIComponent(shareId) + '/ws';
+  if (typeof window === 'undefined') {
+    return `${apiBaseUrl}${basePathPrefix}`;
+  }
+  const resolved = new URL(apiBaseUrl, window.location.origin);
   resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
   const basePath = resolved.pathname.endsWith('/')
     ? resolved.pathname.slice(0, -1)
     : resolved.pathname;
-  resolved.pathname = `${basePath}/polls/share/${encodeURIComponent(shareId)}/ws`;
+  resolved.pathname = `${basePath}${basePathPrefix}`;
   resolved.search = '';
   resolved.hash = '';
   return resolved.toString();

@@ -63,6 +63,22 @@ func (m *memoryVoteRepo) AggregateCountsByPoll(_ context.Context, pollID bson.Ob
 	return counts, nil
 }
 
+func (m *memoryVoteRepo) AggregateTotalsByPolls(_ context.Context, pollIDs []bson.ObjectID) (map[string]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	wanted := make(map[bson.ObjectID]struct{}, len(pollIDs))
+	for _, id := range pollIDs {
+		wanted[id] = struct{}{}
+	}
+	totals := make(map[string]int64, len(pollIDs))
+	for _, v := range m.votes {
+		if _, ok := wanted[v.PollID]; ok {
+			totals[v.PollID.Hex()]++
+		}
+	}
+	return totals, nil
+}
+
 type failingVoteCounterStore struct {
 	err error
 }

@@ -14,7 +14,11 @@ import type {
   PublicPoll,
   RealtimeConnectionStatus,
 } from '@/types/poll';
-import { formatDateTime } from '@/utils/shareLink';
+import {
+  buildPollShareUrl,
+  copyTextToClipboard,
+  formatDateTime,
+} from '@/utils/shareLink';
 import './PollsPages.css';
 
 export interface PublicPollPageProps {
@@ -34,6 +38,7 @@ export function PublicPollPage({ shareId, onGoHome }: PublicPollPageProps) {
   const [voteError, setVoteError] = useState<string | null>(null);
   const [duplicateNotice, setDuplicateNotice] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
+  const [copiedShareLink, setCopiedShareLink] = useState(false);
 
   const loadPollAndResults = useCallback(
     async (signal?: AbortSignal) => {
@@ -209,6 +214,16 @@ export function PublicPollPage({ shareId, onGoHome }: PublicPollPageProps) {
     }
   }
 
+  async function handleCopyShareLink(): Promise<void> {
+    const ok = await copyTextToClipboard(buildPollShareUrl(shareId));
+    if (ok) {
+      setCopiedShareLink(true);
+      window.setTimeout(() => {
+        setCopiedShareLink(false);
+      }, 2000);
+    }
+  }
+
   const isClosed =
     Boolean(poll?.isExpired) ||
     poll?.status === 'closed' ||
@@ -235,9 +250,22 @@ export function PublicPollPage({ shareId, onGoHome }: PublicPollPageProps) {
           </div>
         </div>
 
-        <Button size="sm" variant="secondary" onClick={onGoHome}>
-          {isAuthenticated ? 'Back to Dashboard' : 'Sign in to POLVEX'}
-        </Button>
+        <div className="polvex-public-header__actions">
+          {poll && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                void handleCopyShareLink();
+              }}
+            >
+              {copiedShareLink ? 'Link Copied!' : 'Share Poll'}
+            </Button>
+          )}
+          <Button size="sm" variant="secondary" onClick={onGoHome}>
+            {isAuthenticated ? 'Back to Dashboard' : 'Sign in'}
+          </Button>
+        </div>
       </header>
 
       <main className="polvex-public-main">
@@ -514,6 +542,10 @@ export function PublicPollPage({ shareId, onGoHome }: PublicPollPageProps) {
           )}
         </div>
       </main>
+
+      <footer className="polvex-public-footer">
+        <span>POLVEX · Real-Time Audience Polling</span>
+      </footer>
     </div>
   );
 }

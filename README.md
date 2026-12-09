@@ -1,58 +1,39 @@
 # POLVEX
 
-**POLVEX** is a real-time audience polling platform designed for live events, interactive classrooms, webinars, and developer conferences. Presenters create and manage live polls, while participants join via a session code and vote with instant, synchronized result updates across all connected clients.
+**POLVEX** is a real-time audience polling platform built for live events, interactive classrooms, webinars, and developer conferences. Presenters sign in with email/password or Google Identity Services, create polls with shareable unguessable links, monitor participation from an interactive workspace dashboard, and stream live results to audiences over WebSockets backed by Redis Pub/Sub and MongoDB.
 
 ---
 
-## Technology Stack
+## Key Features
+
+- **Workspace & Poll Lifecycle Management**: Create polls with 2–10 custom options, preview participant views live, edit open polls, manually close polls, configure optional expirations, and track total polls, active/closed counts, recent activity, and aggregate votes from a real-time dashboard (`GET /api/v1/polls/summary`).
+- **Authentication & Session Security**: Email/password registration and login (`bcrypt`), Google Identity Services Sign-In (`POST /api/v1/auth/google`), short-lived `HttpOnly` JWT cookies, Redis-backed token revocation (`jti`) on logout, double-submit CSRF protection, and configurable shared cookie domains.
+- **Anonymous Public Voting**: Visitors vote on `/share/:shareId` without registering, identified by a cryptographically random `HttpOnly` cookie (`polvex_voter_id`) hashed with HMAC-SHA256 before persistence and enforced with a MongoDB unique compound index (`pollId` + `voterIdentifierHash`).
+- **Real-Time Results Streaming**: WebSocket endpoint `GET /api/v1/polls/share/:shareId/ws` backed by per-poll Redis Pub/Sub rooms, subscribe-before-snapshot race protection, `Ping`/`Pong` heartbeats, automatic Redis reconnect + MongoDB counter reconciliation, and exponential-backoff WebSocket reconnection with HTTP fallback on the React client.
+
+---
+
+## Technology Architecture
 
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
-| **Frontend** | React + TypeScript + Vite | Type-safe, fast single-page application for presenters and participants |
-| **Backend** | Go + Gin | High-concurrency REST API and WebSocket server |
-| **Database** | MongoDB | Persistent document storage for polls, sessions, options, and vote records |
-| **Realtime & Cache** | Redis + WebSockets | Sub-second vote tallying, Pub/Sub event broadcasting, and multi-instance synchronization |
-
----
-
-## Planned Architecture
-
-POLVEX follows a **decoupled client-server architecture** within a monorepo. The frontend and backend are completely independent applications with strict separation of concerns, communicating exclusively over HTTP/REST and WebSocket connections.
+| **Frontend** | React 19 + TypeScript + Vite | SPA client hosted on Vercel with SPA rewrite support |
+| **Backend** | Go + Gin + `gorilla/websocket` | REST API, CSRF/CORS middleware, rate limiting, and WebSocket streaming |
+| **Database** | MongoDB (Local Docker / MongoDB Atlas) | Authoritative storage for users, polls, and unique vote records |
+| **Realtime & Cache** | Redis (Local Docker / Redis Cloud TLS) | Atomic Lua vote counters, Pub/Sub fan-out (`polvex:poll:<id>:updates`), JWT revocations, and rate limits |
 
 ```mermaid
 flowchart LR
-    Client["Frontend (React + TypeScript + Vite)"]
-    API["Backend API (Go + Gin)"]
-    WS["WebSocket Hub (Go)"]
-    Redis["Redis (Cache & Pub/Sub)"]
-    Mongo["MongoDB (Persistent Store)"]
+    Client["React SPA (Vercel)"]
+    API["Go + Gin API & WS Hub (Render)"]
+    Redis["Redis Cloud (Counters, Pub/Sub, Revocations)"]
+    Mongo["MongoDB Atlas (Authoritative Store)"]
 
-    Client -- "REST (HTTPS / JSON)" --> API
-    Client <-- "WebSockets (Live Updates)" --> WS
-    API --> Mongo
-    API --> Redis
-    WS <--> Redis
+    Client -- "HTTPS JSON (HttpOnly JWT/Voter + X-CSRF-Token)" --> API
+    Client <-- "WSS /api/v1/polls/share/:shareId/ws" --> API
+    API -- "Read/Write + Indexes" --> Mongo
+    API <-- "Lua Counters + Pub/Sub + Revocations" --> Redis
 ```
-
-### Architectural Principles
-
-1. **Strict Frontend/Backend Separation**: `frontend/` and `backend/` have independent dependencies, build pipelines, environment configurations, and deployment lifecycles.
-2. **Layered Backend Design**:
-   - `handlers/` — HTTP & WebSocket request/response handling (no business logic).
-   - `services/` — Core business logic and orchestration.
-   - `repository/` — Data access abstraction over MongoDB and Redis.
-   - `models/` — Domain entities and DTOs.
-   - `websocket/` — Connection hub, room management, and Redis Pub/Sub fan-out.
-   - `middleware/` — CORS, rate limiting, logging, and request validation.
-   - `pkg/` — Reusable infrastructure packages (MongoDB client, Redis client).
-3. **Modular Frontend Design**:
-   - `features/` — Self-contained domain modules (e.g., poll creation, live voting, results visualization).
-   - `components/` — Reusable, presentational UI components.
-   - `services/` — API and WebSocket client abstractions.
-   - `hooks/` — Custom React hooks for state and real-time subscriptions.
-   - `pages/` — Route-level views composing features and layouts.
-   - `types/` & `utils/` — Shared TypeScript interfaces and pure helper functions.
-4. **Horizontal Scalability**: Stateless Go API nodes coordinate live poll broadcasts through Redis Pub/Sub, enabling multi-instance production deployments behind a load balancer.
 
 ---
 
@@ -63,42 +44,40 @@ Polvex/
 ├── frontend/                  # React + TypeScript + Vite client application
 │   ├── src/
 │   │   ├── components/
+│   │   │   ├── auth/          # ProtectedRoute, GoogleSignInButton
 │   │   │   ├── layout/        # AppShell, Header, Sidebar
-│   │   │   └── ui/            # Reusable Badge, Button, Card, Container
+│   │   │   └── ui/            # Badge, Button, Card, Container, FormField
+│   │   ├── context/           # AuthContext
 │   │   ├── features/
-│   │   │   └── workspace/     # SystemStatusCard, ModuleRoadmapGrid
-│   │   ├── hooks/             # Custom React hooks (useBackendHealth)
-│   │   ├── pages/             # Route-level views (DashboardShellPage)
-│   │   ├── services/          # HTTP API client & healthService
-│   │   ├── styles/            # CSS design tokens & global styles
-│   │   ├── types/             # Shared TypeScript interfaces
-│   │   └── utils/             # Environment & pure utility helpers
-│   ├── eslint.config.js       # ESLint 9 flat config (strict TypeScript)
-│   ├── package.json           # Frontend scripts & dependencies
-│   ├── tsconfig*.json         # Strict TypeScript project references
-│   ├── vite.config.ts         # Vite configuration
-│   └── .env.example           # Frontend environment variable template
+│   │   │   └── workspace/     # SystemStatusCard (dev/admin diagnostics)
+│   │   ├── hooks/             # useAuth, useBackendHealth, usePollRealtime
+│   │   ├── pages/             # Login, Signup, DashboardShell, CreatePoll, MyPolls, PollDetails, PublicPoll
+│   │   ├── services/          # apiClient, authService, healthService, pollService
+│   │   ├── styles/            # Centralized light-lavender design tokens & global CSS
+│   │   ├── types/             # TypeScript API, auth, poll, and navigation contracts
+│   │   └── utils/             # env helpers, share URL formatting
+│   ├── vercel.json            # Vercel SPA rewrite configuration
+│   ├── .env.example           # Frontend environment variable template
+│   └── package.json
 ├── backend/                   # Go + Gin API and WebSocket server
-│   ├── cmd/
-│   │   └── server/            # Application entry point (main.go)
+│   ├── cmd/server/main.go     # Server bootstrap, dependency checks, graceful shutdown
 │   ├── internal/
-│   │   ├── config/            # Environment loading & validation
-│   │   ├── handlers/          # HTTP request handlers (HealthHandler)
-│   │   ├── middleware/        # CORS, JSON panic recovery, 404/405 handlers
-│   │   ├── models/            # Domain models & JSON response structs
-│   │   ├── repository/        # Database and cache data-access layer (upcoming)
-│   │   ├── router/            # Gin route registration & /api/v1 group
-│   │   ├── services/          # Business logic layer (HealthService)
-│   │   └── websocket/         # WebSocket hub & Pub/Sub integration (upcoming)
+│   │   ├── config/            # Validated env config (PORT, cookies, Redis URL/TLS/ACL, proxies)
+│   │   ├── handlers/          # AuthHandler, HealthHandler, PollHandler, VoteHandler, WebSocketHandler
+│   │   ├── middleware/        # CORS, CSRFProtection, RequireAuth, RateLimit, JSONRecovery
+│   │   ├── models/            # User, Poll, Vote, Health, and PollRealtimeEvent structs
+│   │   ├── realtime/          # Per-poll Redis Pub/Sub Hub, reconnect & limit management
+│   │   ├── repository/        # MongoDB repositories & index initialization
+│   │   ├── router/            # Gin engine, trusted proxy config & /api/v1 routes
+│   │   └── services/          # AuthService, GoogleVerifier, HealthService, PollService, VoteService
 │   ├── pkg/
-│   │   ├── database/          # MongoDB client, Ping & lifecycle management
-│   │   └── redis/             # Redis client, CounterStore & PubSubBroker interfaces
-│   ├── go.mod                 # Go module definition
-│   ├── go.sum                 # Go dependency checksums
-│   └── .env.example           # Backend environment variable template
+│   │   ├── database/          # MongoDB client wrapper (Atlas SRV, TLS & pooling)
+│   │   └── redis/             # Redis client wrapper (URL/rediss TLS/ACL, Lua counters, Pub/Sub)
+│   ├── .env.example           # Backend environment variable template
+│   └── go.mod
 ├── docker-compose.yml         # Local MongoDB 8.0 & Redis 7.4 infrastructure
-├── .gitignore                 # Monorepo Git ignore rules
-└── README.md                  # Project overview and setup documentation
+├── .gitignore
+└── README.md
 ```
 
 ---
@@ -107,71 +86,166 @@ Polvex/
 
 ### Prerequisites
 
-- **Node.js** (v20+ recommended; verified on v24.14.0) and **npm**
-- **Go** (1.23+ required; verified on Go 1.27.4)
-- **Docker & Docker Compose** (for running MongoDB and Redis locally)
+- **Go** `1.26+`
+- **Node.js** `v20+` and **npm**
+- **Docker & Docker Compose** (for local MongoDB and Redis)
 
-### 1. Infrastructure Setup (MongoDB & Redis)
-
-Start the local MongoDB (`mongo:8.0`) and Redis (`redis:7.4-alpine`) containers bound to `127.0.0.1`:
+### 1. Start Infrastructure (Docker)
 
 ```bash
 docker compose up -d
 docker compose ps
 ```
 
-### 2. Backend Setup (`backend/`)
+This starts local `mongo:8.0` on `127.0.0.1:27017` and `redis:7.4-alpine` on `127.0.0.1:6379`.
+
+### 2. Configure and Run Backend (`backend/`)
 
 ```bash
 cd backend
-cp .env.example .env   # Configure environment variables (never commit .env)
+cp .env.example .env
 go mod tidy
 go run ./cmd/server
 ```
 
-- Runs on `http://localhost:8080` by default (configurable via `PORT`).
-- **Liveness**: `GET http://localhost:8080/api/v1/health` (always returns `200 OK` when the server is alive).
-- **Readiness**: `GET http://localhost:8080/api/v1/ready` (returns `200 OK` when MongoDB and Redis are reachable, or `503 Service Unavailable` when any required dependency is down).
-- **Authentication**:
-  - `POST /api/v1/auth/register` — Creates user account with bcrypt password hashing and issues short-lived (`15m`) HttpOnly JWT + CSRF cookies.
-  - `POST /api/v1/auth/login` — Authenticates credentials and issues HttpOnly JWT + CSRF cookies.
-  - `POST /api/v1/auth/google` — Verifies Google Identity Services ID tokens using `google.golang.org/api/idtoken` (`GOOGLE_CLIENT_ID`) and establishes a POLVEX HttpOnly session.
-  - `POST /api/v1/auth/logout` — Revokes the session token ID (`jti`) in Redis until expiry and clears session cookies (CSRF-protected).
-  - `GET /api/v1/auth/me` — Returns current authenticated user profile (`401` when unauthenticated or revoked).
-- **Polls (Creation & Sharing)**:
-  - `POST /api/v1/polls` — Creates a poll owned by the authenticated user (`201 Created`).
-  - `GET /api/v1/polls` — Lists the authenticated user's polls with pagination (`?page=1&limit=10`).
-  - `GET /api/v1/polls/:id` — Returns poll details for the authenticated creator (`403` on non-owner access).
-  - `GET /api/v1/polls/share/:shareId` — Public unauthenticated endpoint returning a shared poll without internal IDs.
-  - `PATCH /api/v1/polls/:id` — Updates an open, non-expired poll owned by the authenticated creator.
-  - `PATCH /api/v1/polls/:id/close` — Closes an open poll owned by the authenticated creator.
-- **Voting & Results**:
-  - `POST /api/v1/polls/share/:shareId/votes` — Submits an anonymous public vote backed by an `HttpOnly` voter cookie, CSRF protection, rate limiting, MongoDB uniqueness (`pollId` + `voterIdentifierHash`), and atomic Redis counters (`409` on duplicate or closed/expired poll).
-  - `GET /api/v1/polls/share/:shareId/results` — Returns aggregated vote counts and percentages from Redis (with automatic MongoDB reconciliation).
+Defaults: listens on `:8080` (`0.0.0.0`), connects to `mongodb://127.0.0.1:27017/polvex` and `127.0.0.1:6379`, and allows `http://localhost:5173`. Never commit real `.env` files.
 
-Run backend tests and build checks:
-
-```bash
-cd backend
-go test -v ./...
-go build ./...
-```
-
-### 3. Frontend Setup (`frontend/`)
+### 3. Configure and Run Frontend (`frontend/`)
 
 ```bash
 cd frontend
-cp .env.example .env   # Optional; defaults to http://localhost:8080/api/v1
-npm install
+cp .env.example .env
+npm ci
 npm run dev
 ```
 
-- Runs on `http://localhost:5173`.
+Runs Vite at `http://localhost:5173`.
 
-Run frontend quality checks:
+---
+
+## Environment Variables
+
+Do **not** commit real secrets or `.env` files to source control. Always copy `.env.example` or configure variables in your hosting dashboard.
+
+### Development Example (Backend & Frontend)
+
+- **Backend**:
+  - `APP_ENV=development`
+  - `PORT=8080`
+  - `CORS_ALLOWED_ORIGINS=http://localhost:5173`
+  - `AUTH_COOKIE_SECURE=false`
+  - `AUTH_COOKIE_SAMESITE=lax`
+  - `MONGO_URI=mongodb://127.0.0.1:27017`
+  - `REDIS_ADDR=127.0.0.1:6379`
+  - `REDIS_TLS_ENABLED=false`
+- **Frontend**:
+  - `VITE_API_BASE_URL=http://localhost:8080/api/v1`
+  - `VITE_GOOGLE_CLIENT_ID=<your-oauth-web-client-id>`
+
+### Production Reference (Variable Names Only)
+
+#### Frontend (Vercel)
+
+| Variable | Description |
+| :--- | :--- |
+| `VITE_API_BASE_URL` | Deployed backend API URL ending in `/api/v1` (also drives `wss://` WebSocket URLs) |
+| `VITE_GOOGLE_CLIENT_ID` | Google OAuth 2.0 Web Client ID (must match backend `GOOGLE_CLIENT_ID`) |
+| `VITE_ENABLE_DIAGNOSTICS` | Optional; keep unset or `false` in production so internal diagnostics stay hidden |
+
+#### Backend (Render)
+
+| Category | Variables |
+| :--- | :--- |
+| **Server & Proxy** | `APP_ENV` (`production`), `APP_VERSION`, `PORT` (injected by Render), `CORS_ALLOWED_ORIGINS` (exact HTTPS frontend origin, no trailing slash), `TRUSTED_PROXIES` (comma-separated proxy IPs/CIDRs; empty disables proxy header trust), `READINESS_TIMEOUT_SECONDS` |
+| **Auth & Cookies** | `JWT_SECRET` (required `>= 32` chars), `JWT_ISSUER`, `JWT_ACCESS_TTL_MINUTES`, `AUTH_COOKIE_NAME`, `CSRF_COOKIE_NAME`, `AUTH_COOKIE_SECURE` (`true`), `AUTH_COOKIE_SAMESITE` (`lax` for shared parent domain; `none` for cross-site), `AUTH_COOKIE_DOMAIN`, `CSRF_COOKIE_DOMAIN`, `BCRYPT_COST`, `GOOGLE_CLIENT_ID` |
+| **Voting & Limits** | `VOTER_COOKIE_NAME`, `VOTER_COOKIE_TTL_DAYS`, `VOTER_HASH_SECRET` (recommended distinct 32+ char secret), `VOTE_RATE_LIMIT_PER_MIN` |
+| **MongoDB Atlas** | `MONGO_URI` (`mongodb+srv://...` with least-privilege DB credentials and TLS), `MONGO_DB_NAME`, `MONGO_CONNECT_TIMEOUT_SECONDS`, `MONGO_PING_TIMEOUT_SECONDS`, `MONGO_MAX_POOL_SIZE`, `MONGO_MIN_POOL_SIZE` |
+| **Redis Cloud** | `REDIS_URL` (`rediss://...` preferred for TLS + ACL user), or `REDIS_ADDR` + `REDIS_USERNAME` + `REDIS_PASSWORD` + `REDIS_DB` (`0`) + `REDIS_TLS_ENABLED` (`true`), `REDIS_DIAL_TIMEOUT_SECONDS`, `REDIS_READ_TIMEOUT_SECONDS`, `REDIS_WRITE_TIMEOUT_SECONDS`, `REDIS_POOL_SIZE`, `REDIS_MIN_IDLE_CONNS` |
+
+---
+
+## Authentication & Cross-Origin Cookie Architecture
+
+- User passwords are hashed with `bcrypt` (`BCRYPT_COST=12`).
+- Google Sign-In uses Google Identity Services in the browser and verifies ID tokens server-side (`google.golang.org/api/idtoken`) for signature, issuer, expiry, audience (`GOOGLE_CLIENT_ID`), and `email_verified`, using `sub` as the stable provider ID without silently merging existing local accounts.
+- On sign-in, the backend sets:
+  - `polvex_access_token`: `HttpOnly`, `Secure` (production), signed HS256 JWT (`15m` default TTL) with `jti` checked against Redis revocations on every protected request.
+  - `polvex_csrf_token`: Double-submit CSRF token checked against `X-CSRF-Token` on all mutating (`POST` / `PATCH`) requests alongside strict `Origin`/`Referer` validation.
+  - Response header `X-CSRF-Token` (exposed via CORS `Access-Control-Expose-Headers`) allows cross-origin frontends to store the token cleanly without widening CORS to wildcards.
+
+### Deployment Cookie Domain Tradeoffs
+
+1. **Recommended Production Setup — Shared Apex Domain (`app.<domain>` + `api.<domain>`)**:
+   - Configure `AUTH_COOKIE_DOMAIN=.<domain>`, `CSRF_COOKIE_DOMAIN=.<domain>`, `AUTH_COOKIE_SECURE=true`, and `AUTH_COOKIE_SAMESITE=lax`.
+   - Browsers treat frontend and backend as **first-party / same-site**, ensuring reliable cookies across Chrome, Firefox, Safari ITP, and WebSockets without third-party cookie blocking.
+2. **Alternative Free-Subdomain Deployment (`<app>.vercel.app` + `<api>.onrender.com`)**:
+   - Because `.vercel.app` and `.onrender.com` are on the Public Suffix List, `SameSite=Lax` cookies will **not** be sent cross-origin.
+   - You must set `AUTH_COOKIE_SAMESITE=none`, `AUTH_COOKIE_SECURE=true`, leave `AUTH_COOKIE_DOMAIN` empty, and rely on the CORS-exposed `X-CSRF-Token` header rather than `document.cookie` alone.
+   - **Tradeoff**: Privacy-strict browsers (Safari ITP, Brave Shields, Chrome third-party cookie restrictions) may still block `SameSite=None` third-party cookies on separate PSL domains. Prefer a shared custom apex domain for full cross-browser compatibility.
+
+---
+
+## WebSocket & Redis Event Flow
+
+1. A viewer opens `/share/:shareId`. The React client fetches initial poll metadata (`GET /api/v1/polls/share/:shareId`) and results (`GET /api/v1/polls/share/:shareId/results`), receiving an anonymous `HttpOnly` `polvex_voter_id` cookie.
+2. Once loaded, `usePollRealtime` connects to `GET /api/v1/polls/share/:shareId/ws` (`wss://` in HTTPS production).
+3. On upgrade, `WebSocketHandler` validates the exact `Origin` and `shareId`, then `realtime.Hub`:
+   - Subscribes to `polvex:poll:<pollId>:updates` in Redis Pub/Sub **first**.
+   - Registers the client's buffered outbound channel (`64` events) before querying MongoDB/Redis.
+   - Sends an authoritative `"results_snapshot"` as WebSocket frame #1, deduplicating any overlap `"vote_update"` frames already captured by the snapshot.
+4. When any participant submits a vote (`POST /api/v1/polls/share/:shareId/votes`), `VoteService` writes to MongoDB first (enforcing `(pollId, voterIdentifierHash)` uniqueness), atomically updates Redis Lua counters (reconciling from MongoDB if uninitialized), and publishes a `"vote_update"` JSON event (containing `pollId`, counts, percentages, `totalVotes`, and `timestamp`) to Redis Pub/Sub.
+5. If Redis Pub/Sub disconnects, `pollRoom` keeps WebSockets alive, reconnects to Redis with exponential backoff, reconciles Redis counters from MongoDB via `ReconcileAndGetPublicSnapshot`, and broadcasts a fresh `"results_snapshot"`.
+6. If the browser WebSocket disconnects, `usePollRealtime` reconnects with exponential backoff (`1s`–`16s` + jitter) and triggers a one-time HTTP fallback sync after 3 attempts without `setInterval` polling.
+
+---
+
+## API Documentation
+
+| Method & Path | Auth | Purpose |
+| :--- | :--- | :--- |
+| `GET /api/v1/health` | Public | Server liveness (`200 OK`) |
+| `GET /api/v1/ready` | Public | MongoDB & Redis readiness (`200 OK` / `503`) |
+| `POST /api/v1/auth/register` | Public | Email signup, issues session + CSRF cookies |
+| `POST /api/v1/auth/login` | Public | Email login, issues session + CSRF cookies |
+| `POST /api/v1/auth/google` | Public | Google ID token login |
+| `POST /api/v1/auth/logout` | Cookie + CSRF | Revokes JWT `jti` in Redis and clears cookies |
+| `GET /api/v1/auth/me` | JWT Cookie | Returns authenticated user profile |
+| `GET /api/v1/polls/summary` | JWT Cookie | Dashboard counts (`totalPolls`, `activePolls`, `closedPolls`, `totalVotes`, `recentPolls`) |
+| `POST /api/v1/polls` | JWT + CSRF | Create new poll (`201 Created`) |
+| `GET /api/v1/polls` | JWT Cookie | Paginated list of creator's polls |
+| `GET /api/v1/polls/:id` | Owner JWT | Poll details for creator |
+| `PATCH /api/v1/polls/:id` | Owner + CSRF | Edit open poll |
+| `PATCH /api/v1/polls/:id/close` | Owner + CSRF | Close poll immediately |
+| `GET /api/v1/polls/share/:shareId` | Public | Public poll payload + sets anonymous voter cookie |
+| `GET /api/v1/polls/share/:shareId/results` | Public | Current vote counts, percentages & `hasVoted` state |
+| `POST /api/v1/polls/share/:shareId/votes` | Voter + CSRF | Cast vote (rate-limited, `409 Conflict` on duplicate/closed) |
+| `GET /api/v1/polls/share/:shareId/ws` | Origin-checked | WebSocket stream for `results_snapshot` & `vote_update` events |
+
+---
+
+## Testing Commands
+
+### Backend (`backend/`)
+
+```bash
+cd backend
+gofmt -w .
+go mod tidy
+go test -count=1 ./...
+go build ./...
+```
+
+Run live MongoDB + Redis integration tests (requires running MongoDB & Redis):
+
+```bash
+POLVEX_RUN_INTEGRATION_TESTS=true go test -v -count=1 ./internal/repository ./pkg/database ./pkg/redis
+```
+
+### Frontend (`frontend/`)
 
 ```bash
 cd frontend
+npm ci
 npm run typecheck
 npm run lint
 npm run build
@@ -179,14 +253,37 @@ npm run build
 
 ---
 
-## Project Status
+## Deployment Instructions (Production)
 
-- [x] Monorepo structure & architecture scaffolding
-- [x] Frontend Vite + React + strict TypeScript shell initialization
-- [x] Backend Go + Gin server, configuration, graceful shutdown & `/api/v1/health`
-- [x] MongoDB & Redis infrastructure, Docker Compose & `/api/v1/ready`
-- [x] Authentication & User Management (MongoDB, bcrypt, HS256 JWT HttpOnly cookies, CSRF & React Auth UI)
-- [x] Poll Creation & Sharing (MongoDB Poll model, creator-scoped management API, unguessable share links & React Poll pages)
-- [x] Voting System (Anonymous HttpOnly voter identity, MongoDB authoritative Vote persistence, atomic Redis counters & reconciliation)
-- [ ] Real-time WebSocket polling engine
-- [ ] Production containerization & deployment configuration
+1. **MongoDB Atlas**:
+   - Create cluster and obtain a `mongodb+srv://` URI (TLS enabled by default).
+   - Create a dedicated least-privilege database user (`readWrite` on only the POLVEX database, never Atlas admin).
+   - Configure **Network Access** with Render outbound static IPs (avoid permanent `0.0.0.0/0` where possible).
+   - Startup automatically ensures unique & query indexes via `EnsureIndexes`.
+2. **Redis Cloud**:
+   - Provision a database (`DB 0`), configure eviction policy `noeviction` or non-volatile so counters & revocations stay intact, and enable TLS (`rediss://`) + an ACL user/password (`default` or dedicated ACL user).
+   - Restrict access to Render's outbound IPs.
+3. **Render (Backend Web Service)**:
+   - **Root Directory**: `backend`
+   - **Build Command**: `go build -o bin/server ./cmd/server`
+   - **Start Command**: `./bin/server`
+   - **Health Check Path**: `/api/v1/ready`
+   - Configure all backend environment variables (`APP_ENV=production`, `JWT_SECRET`, `MONGO_URI`, `REDIS_URL`, `CORS_ALLOWED_ORIGINS`, cookie & proxy variables).
+4. **Vercel (Frontend)**:
+   - **Root Directory**: `frontend`
+   - **Install Command**: `npm ci`
+   - **Build Command**: `npm run build`
+   - **Output Directory**: `dist`
+   - [frontend/vercel.json](frontend/vercel.json) handles SPA rewrites for `/login`, `/signup`, `/dashboard`, `/polls`, `/polls/new`, `/polls/:id`, and `/share/:shareId`.
+   - Set `VITE_API_BASE_URL` and `VITE_GOOGLE_CLIENT_ID`.
+5. **Google Cloud Console**:
+   - Add the production frontend HTTPS URL under **Authorized JavaScript origins** (never add client secrets to `frontend/` or Git).
+
+---
+
+## Security Considerations
+
+- No plaintext passwords, password hashes, voter cookie values, voter HMAC hashes, JWT secrets, or Redis/Mongo credentials are ever logged or returned in API/WebSocket responses.
+- WebSocket upgrades validate exact `Origin`, enforce frame read limits (`1024` bytes), ignore client-sent frames, bound concurrent sockets per poll and globally, and clean up subscriptions on disconnect.
+- Gin disables trusting forwarded proxy headers unless `TRUSTED_PROXIES` is explicitly configured with valid IP/CIDR allowlists so IP-based rate limiting cannot be trivially spoofed.
+- Never commit `.env`, downloaded Google OAuth JSON secrets, or build outputs (`dist/`).

@@ -76,6 +76,19 @@ func (m *memoryPollRepo) ListByCreator(_ context.Context, creatorID string, page
 	return matching[start:end], total, nil
 }
 
+func (m *memoryPollRepo) ListAllByCreator(_ context.Context, creatorID string) ([]models.Poll, error) {
+	var matching []models.Poll
+	for _, p := range m.polls {
+		if p.CreatorID.Hex() == creatorID {
+			matching = append(matching, p)
+		}
+	}
+	sort.Slice(matching, func(i, j int) bool {
+		return matching[i].CreatedAt.After(matching[j].CreatedAt)
+	})
+	return matching, nil
+}
+
 func (m *memoryPollRepo) Update(_ context.Context, poll *models.Poll) error {
 	existing, ok := m.polls[poll.ID.Hex()]
 	if !ok || existing.CreatorID != poll.CreatorID {

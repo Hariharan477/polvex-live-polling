@@ -93,3 +93,23 @@ export interface PollRealtimeEvent {
   readonly options: readonly OptionResult[];
   readonly timestamp: string;
 }
+
+export interface RecentPollSummary {
+  readonly id: string;
+  readonly shareId: string;
+  readonly question: string;
+  readonly status: PollStatus;
+  readonly isExpired: boolean;
+  readonly optionCount: number;
+  readonly totalVotes: number;
+  readonly createdAt: string;
+  readonly expiresAt?: string;
+}
+
+export interface PollSummary {
+  readonly totalPolls: number;
+  readonly activePolls: number;
+  readonly closedPolls: number;
+  readonly totalVotes: number;
+  readonly recentPolls: readonly RecentPollSummary[];
+}

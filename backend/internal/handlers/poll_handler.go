@@ -80,6 +80,27 @@ func (h *PollHandler) ListMine(c *gin.Context) {
 	c.JSON(http.StatusOK, list)
 }
 
+// GetSummary handles GET /api/v1/polls/summary for authenticated dashboard metrics.
+func (h *PollHandler) GetSummary(c *gin.Context) {
+	requesterID, ok := middleware.GetAuthUserID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, models.ErrorResponse{
+			Error:      "unauthorized",
+			Message:    "Authentication is required",
+			StatusCode: http.StatusUnauthorized,
+		})
+		return
+	}
+
+	summary, err := h.pollService.GetSummary(c.Request.Context(), requesterID)
+	if err != nil {
+		h.writePollError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"summary": summary})
+}
+
 // GetByID handles GET /api/v1/polls/:id for the poll creator.
 func (h *PollHandler) GetByID(c *gin.Context) {
 	requesterID, ok := middleware.GetAuthUserID(c)

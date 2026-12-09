@@ -134,6 +134,9 @@ func TestRouterHealthEndpointAndCORS(t *testing.T) {
 	if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
 		t.Errorf("expected CORS credentials header 'true', got %q", got)
 	}
+	if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "X-CSRF-Token" {
+		t.Errorf("expected CORS expose headers 'X-CSRF-Token', got %q", got)
+	}
 }
 
 func TestRouterReadyEndpoint(t *testing.T) {

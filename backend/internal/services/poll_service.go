@@ -41,6 +41,7 @@ var (
 type PollService interface {
 	Create(ctx context.Context, creatorID string, req models.CreatePollRequest) (models.PollResponse, error)
 	ListMine(ctx context.Context, creatorID string, page, limit int) (models.PollListResponse, error)
+	GetSummary(ctx context.Context, creatorID string) (models.PollSummaryResponse, error)
 	GetByID(ctx context.Context, pollID, requesterID string) (models.PollResponse, error)
 	GetByShareID(ctx context.Context, shareID string) (models.PublicPollResponse, error)
 	Update(ctx context.Context, pollID, requesterID string, req models.UpdatePollRequest) (models.PollResponse, error)
@@ -48,15 +49,22 @@ type PollService interface {
 }
 
 type pollService struct {
-	repo repository.PollRepository
-	now  func() time.Time
+	repo     repository.PollRepository
+	voteRepo repository.VoteRepository
+	now      func() time.Time
 }
 
 // NewPollService constructs a PollService backed by PollRepository.
 func NewPollService(repo repository.PollRepository) PollService {
+	return NewPollServiceWithVotes(repo, nil)
+}
+
+// NewPollServiceWithVotes constructs a PollService with VoteRepository access for dashboard vote summaries.
+func NewPollServiceWithVotes(repo repository.PollRepository, voteRepo repository.VoteRepository) PollService {
 	return &pollService{
-		repo: repo,
-		now:  func() time.Time { return time.Now().UTC() },
+		repo:     repo,
+		voteRepo: voteRepo,
+		now:      func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -169,6 +177,72 @@ func (s *pollService) ListMine(
 		Limit:      limit,
 		Total:      total,
 		TotalPages: totalPages,
+	}, nil
+}
+
+func (s *pollService) GetSummary(ctx context.Context, creatorID string) (models.PollSummaryResponse, error) {
+	if _, err := bson.ObjectIDFromHex(strings.TrimSpace(creatorID)); err != nil {
+		return models.PollSummaryResponse{}, &ValidationError{Message: "Invalid authenticated user identifier"}
+	}
+
+	polls, err := s.repo.ListAllByCreator(ctx, creatorID)
+	if err != nil {
+		return models.PollSummaryResponse{}, fmt.Errorf("failed to load poll summary: %w", err)
+	}
+
+	now := s.now()
+	var activePolls, closedPolls int64
+	pollIDs := make([]bson.ObjectID, 0, len(polls))
+	for _, p := range polls {
+		pollIDs = append(pollIDs, p.ID)
+		if p.EffectiveStatus(now) == models.PollStatusOpen {
+			activePolls++
+		} else {
+			closedPolls++
+		}
+	}
+
+	voteTotals := make(map[string]int64, len(polls))
+	if s.voteRepo != nil && len(pollIDs) > 0 {
+		voteTotals, err = s.voteRepo.AggregateTotalsByPolls(ctx, pollIDs)
+		if err != nil {
+			return models.PollSummaryResponse{}, fmt.Errorf("failed to aggregate poll vote summary: %w", err)
+		}
+	}
+
+	var totalVotes int64
+	for _, p := range polls {
+		totalVotes += voteTotals[p.ID.Hex()]
+	}
+
+	const maxRecent = 5
+	recentLimit := len(polls)
+	if recentLimit > maxRecent {
+		recentLimit = maxRecent
+	}
+
+	recentPolls := make([]models.RecentPollSummary, 0, recentLimit)
+	for i := 0; i < recentLimit; i++ {
+		p := polls[i]
+		recentPolls = append(recentPolls, models.RecentPollSummary{
+			ID:          p.ID.Hex(),
+			ShareID:     p.ShareID,
+			Question:    p.Question,
+			Status:      p.EffectiveStatus(now),
+			IsExpired:   p.IsExpiredAt(now),
+			OptionCount: len(p.Options),
+			TotalVotes:  voteTotals[p.ID.Hex()],
+			CreatedAt:   p.CreatedAt,
+			ExpiresAt:   p.ExpiresAt,
+		})
+	}
+
+	return models.PollSummaryResponse{
+		TotalPolls:  int64(len(polls)),
+		ActivePolls: activePolls,
+		ClosedPolls: closedPolls,
+		TotalVotes:  totalVotes,
+		RecentPolls: recentPolls,
 	}, nil
 }
 

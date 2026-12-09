@@ -1,6 +1,9 @@
 import { getAppEnvironment } from '@/utils/env';
 
 const CSRF_COOKIE_NAME = 'polvex_csrf_token';
+const CSRF_HEADER_NAME = 'X-CSRF-Token';
+
+let inMemoryCsrfToken: string | null = null;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -96,9 +99,9 @@ async function executeRequest<T>(
   }
 
   if (method !== 'GET') {
-    const csrfToken = readCookie(CSRF_COOKIE_NAME);
+    const csrfToken = readCookie(CSRF_COOKIE_NAME) ?? inMemoryCsrfToken;
     if (csrfToken) {
-      headers['X-CSRF-Token'] = csrfToken;
+      headers[CSRF_HEADER_NAME] = csrfToken;
     }
   }
 
@@ -115,6 +118,11 @@ async function executeRequest<T>(
     }
 
     const response = await fetch(`${apiBaseUrl}${normalizedPath}`, init);
+
+    const headerCsrf = response.headers.get(CSRF_HEADER_NAME)?.trim();
+    if (headerCsrf) {
+      inMemoryCsrfToken = headerCsrf;
+    }
 
     if (!response.ok) {
       throw await parseErrorResponse(response);

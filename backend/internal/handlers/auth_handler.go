@@ -135,8 +135,8 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		return
 	}
 
-	h.clearCookie(c, h.authCfg.CookieName, true)
-	h.clearCookie(c, h.authCfg.CSRFCookieName, false)
+	h.clearCookie(c, h.authCfg.CookieName, h.authCfg.CookieDomain, true)
+	h.clearCookie(c, h.authCfg.CSRFCookieName, h.authCfg.CSRFCookieDomain, false)
 
 	c.JSON(http.StatusOK, models.MessageResponse{
 		Message: "Logged out successfully",
@@ -175,8 +175,12 @@ func (h *AuthHandler) Me(c *gin.Context) {
 
 	if existingCSRF, err := c.Cookie(h.authCfg.CSRFCookieName); err != nil || existingCSRF == "" {
 		if csrfToken, genErr := generateCSRFToken(); genErr == nil {
-			h.writeCookie(c, h.authCfg.CSRFCookieName, csrfToken, int(h.authCfg.AccessTokenTTL.Seconds()), false)
+			csrfDomain := h.csrfCookieDomain()
+			h.writeCookie(c, h.authCfg.CSRFCookieName, csrfDomain, csrfToken, int(h.authCfg.AccessTokenTTL.Seconds()), false)
+			c.Header(middleware.CSRFHeaderName, csrfToken)
 		}
+	} else {
+		c.Header(middleware.CSRFHeaderName, existingCSRF)
 	}
 
 	c.JSON(http.StatusOK, models.AuthResponse{
@@ -263,17 +267,25 @@ func (h *AuthHandler) setSessionCookies(c *gin.Context, jwtToken string) error {
 	}
 
 	maxAge := int(h.authCfg.AccessTokenTTL.Seconds())
-	h.writeCookie(c, h.authCfg.CookieName, jwtToken, maxAge, true)
-	h.writeCookie(c, h.authCfg.CSRFCookieName, csrfToken, maxAge, false)
+	h.writeCookie(c, h.authCfg.CookieName, h.authCfg.CookieDomain, jwtToken, maxAge, true)
+	h.writeCookie(c, h.authCfg.CSRFCookieName, h.csrfCookieDomain(), csrfToken, maxAge, false)
+	c.Header(middleware.CSRFHeaderName, csrfToken)
 	return nil
 }
 
-func (h *AuthHandler) writeCookie(c *gin.Context, name, value string, maxAge int, httpOnly bool) {
+func (h *AuthHandler) csrfCookieDomain() string {
+	if h.authCfg.CSRFCookieDomain != "" {
+		return h.authCfg.CSRFCookieDomain
+	}
+	return h.authCfg.CookieDomain
+}
+
+func (h *AuthHandler) writeCookie(c *gin.Context, name, domain, value string, maxAge int, httpOnly bool) {
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     name,
 		Value:    value,
 		Path:     "/",
-		Domain:   h.authCfg.CookieDomain,
+		Domain:   domain,
 		MaxAge:   maxAge,
 		Secure:   h.authCfg.CookieSecure,
 		HttpOnly: httpOnly,
@@ -281,12 +293,12 @@ func (h *AuthHandler) writeCookie(c *gin.Context, name, value string, maxAge int
 	})
 }
 
-func (h *AuthHandler) clearCookie(c *gin.Context, name string, httpOnly bool) {
+func (h *AuthHandler) clearCookie(c *gin.Context, name, domain string, httpOnly bool) {
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     name,
 		Value:    "",
 		Path:     "/",
-		Domain:   h.authCfg.CookieDomain,
+		Domain:   domain,
 		MaxAge:   -1,
 		Secure:   h.authCfg.CookieSecure,
 		HttpOnly: httpOnly,

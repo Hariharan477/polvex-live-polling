@@ -159,3 +159,35 @@ func TestRedisLiveIntegration(t *testing.T) {
 		t.Fatal("expected token to be marked revoked in Redis")
 	}
 }
+
+func TestBuildRedisOptionsURLAndTLSAndACL(t *testing.T) {
+	opts, err := buildRedisOptions(config.RedisSettings{
+		URL: "rediss://acl_user:secret_pwd@redis-cloud.example.com:12345/1",
+	})
+	if err != nil {
+		t.Fatalf("buildRedisOptions failed: %v", err)
+	}
+	if opts.Addr != "redis-cloud.example.com:12345" || opts.Username != "acl_user" || opts.Password != "secret_pwd" || opts.DB != 1 {
+		t.Fatalf("unexpected parsed options: %+v", opts)
+	}
+	if opts.TLSConfig == nil || opts.TLSConfig.ServerName != "redis-cloud.example.com" {
+		t.Fatalf("expected TLSConfig for rediss://, got %+v", opts.TLSConfig)
+	}
+
+	tlsOpts, err := buildRedisOptions(config.RedisSettings{
+		Addr:       "cache.example.net:6379",
+		Username:   "service_user",
+		Password:   "pwd",
+		TLSEnabled: true,
+	})
+	if err != nil {
+		t.Fatalf("buildRedisOptions manual TLS failed: %v", err)
+	}
+	if tlsOpts.TLSConfig == nil || tlsOpts.TLSConfig.ServerName != "cache.example.net" || tlsOpts.Username != "service_user" {
+		t.Fatalf("unexpected manual TLS/ACL options: %+v", tlsOpts)
+	}
+
+	if _, badErr := buildRedisOptions(config.RedisSettings{URL: "https://secret:pass@host:6379"}); badErr == nil || badErr.Error() != "invalid redis URL configuration" {
+		t.Fatalf("expected sanitized URL error, got %v", badErr)
+	}
+}

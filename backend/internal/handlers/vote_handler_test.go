@@ -62,6 +62,21 @@ func (s *stubVoteRepo) AggregateCountsByPoll(_ context.Context, pollID bson.Obje
 	}
 	return counts, nil
 }
+func (s *stubVoteRepo) AggregateTotalsByPolls(_ context.Context, pollIDs []bson.ObjectID) (map[string]int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	wanted := make(map[bson.ObjectID]struct{}, len(pollIDs))
+	for _, id := range pollIDs {
+		wanted[id] = struct{}{}
+	}
+	totals := make(map[string]int64, len(pollIDs))
+	for _, v := range s.votes {
+		if _, ok := wanted[v.PollID]; ok {
+			totals[v.PollID.Hex()]++
+		}
+	}
+	return totals, nil
+}
 
 type stubVoteCounterStore struct {
 	mu          sync.Mutex

@@ -133,17 +133,19 @@ export function LoginPage({
               <span className="polvex-auth-highlights__bullet" aria-hidden="true">
                 1
               </span>
-              <span>
-                HttpOnly JWT sessions backed by MongoDB &amp; Redis revocation
-              </span>
+              <span>Create polls in seconds.</span>
             </li>
             <li className="polvex-auth-highlights__item">
               <span className="polvex-auth-highlights__bullet" aria-hidden="true">
                 2
               </span>
-              <span>
-                Unguessable share links with anonymous voter protection
+              <span>Share polls with anyone.</span>
+            </li>
+            <li className="polvex-auth-highlights__item">
+              <span className="polvex-auth-highlights__bullet" aria-hidden="true">
+                3
               </span>
+              <span>Watch votes update live.</span>
             </li>
           </ul>
         </section>

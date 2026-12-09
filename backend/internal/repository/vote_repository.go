@@ -27,6 +27,7 @@ type VoteRepository interface {
 	Create(ctx context.Context, vote *models.Vote) error
 	FindByPollAndVoter(ctx context.Context, pollID bson.ObjectID, voterHash string) (*models.Vote, error)
 	AggregateCountsByPoll(ctx context.Context, pollID bson.ObjectID) (map[string]int64, error)
+	AggregateTotalsByPolls(ctx context.Context, pollIDs []bson.ObjectID) (map[string]int64, error)
 }
 
 type mongoVoteRepository struct {
@@ -150,4 +151,47 @@ func (r *mongoVoteRepository) AggregateCountsByPoll(
 	}
 
 	return counts, nil
+}
+
+func (r *mongoVoteRepository) AggregateTotalsByPolls(
+	ctx context.Context,
+	pollIDs []bson.ObjectID,
+) (map[string]int64, error) {
+	totals := make(map[string]int64, len(pollIDs))
+	if len(pollIDs) == 0 {
+		return totals, nil
+	}
+
+	pipeline := mongo.Pipeline{
+		{{Key: "$match", Value: bson.D{{Key: "pollId", Value: bson.D{{Key: "$in", Value: pollIDs}}}}}},
+		{{Key: "$group", Value: bson.D{
+			{Key: "_id", Value: "$pollId"},
+			{Key: "count", Value: bson.D{{Key: "$sum", Value: 1}}},
+		}}},
+	}
+
+	cursor, err := r.collection.Aggregate(ctx, pipeline)
+	if err != nil {
+		return nil, fmt.Errorf("failed to aggregate vote totals by poll: %w", err)
+	}
+	defer cursor.Close(ctx)
+
+	type aggRow struct {
+		PollID bson.ObjectID `bson:"_id"`
+		Count  int64         `bson:"count"`
+	}
+
+	for cursor.Next(ctx) {
+		var row aggRow
+		if decodeErr := cursor.Decode(&row); decodeErr != nil {
+			return nil, fmt.Errorf("failed to decode poll vote total row: %w", decodeErr)
+		}
+		totals[row.PollID.Hex()] = row.Count
+	}
+
+	if err := cursor.Err(); err != nil {
+		return nil, fmt.Errorf("poll vote totals cursor error: %w", err)
+	}
+
+	return totals, nil
 }

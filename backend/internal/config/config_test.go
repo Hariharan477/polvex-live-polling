@@ -169,3 +169,47 @@ func TestLoadDotEnvWithoutOverridingProcessEnv(t *testing.T) {
 		t.Errorf("expected .env REDIS_DB 2, got %d", cfg.Redis.DB)
 	}
 }
+
+func TestLoadRedisURLTLSAndCookieDomainsAndTrustedProxies(t *testing.T) {
+	t.Run("parses rediss URL with ACL username and TLS", func(t *testing.T) {
+		t.Setenv("APP_ENV", "production")
+		t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
+		t.Setenv("REDIS_URL", "rediss://polvex_acl:super-secret-pass@redis-123.example.net:16379/0")
+		t.Setenv("AUTH_COOKIE_DOMAIN", ".example.com")
+		t.Setenv("TRUSTED_PROXIES", "10.0.0.0/8, 127.0.0.1")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("expected no error, got %v", err)
+		}
+		if !cfg.Redis.TLSEnabled || cfg.Redis.Username != "polvex_acl" || cfg.Redis.Password != "super-secret-pass" || cfg.Redis.Addr != "redis-123.example.net:16379" {
+			t.Fatalf("unexpected Redis URL parsed config: %+v", cfg.Redis)
+		}
+		if cfg.Auth.CSRFCookieDomain != ".example.com" {
+			t.Fatalf("expected CSRF_COOKIE_DOMAIN to default to AUTH_COOKIE_DOMAIN, got %q", cfg.Auth.CSRFCookieDomain)
+		}
+		if len(cfg.TrustedProxies) != 2 {
+			t.Fatalf("expected 2 trusted proxies, got %v", cfg.TrustedProxies)
+		}
+	})
+
+	t.Run("invalid REDIS_URL never leaks credentials", func(t *testing.T) {
+		t.Setenv("APP_ENV", "development")
+		t.Setenv("REDIS_URL", "http://user:do-not-leak@bad-host:6379")
+		_, err := Load()
+		if err == nil {
+			t.Fatal("expected invalid REDIS_URL error")
+		}
+		if err.Error() != "invalid REDIS_URL configuration" {
+			t.Fatalf("unexpected error string that may expose URL details: %v", err)
+		}
+	})
+
+	t.Run("invalid TRUSTED_PROXIES rejected", func(t *testing.T) {
+		t.Setenv("APP_ENV", "development")
+		t.Setenv("TRUSTED_PROXIES", "not-an-ip")
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error for invalid TRUSTED_PROXIES")
+		}
+	})
+}

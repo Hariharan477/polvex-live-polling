@@ -17,6 +17,7 @@ func CORS(allowedOrigins []string) gin.HandlerFunc {
 			c.Header("Vary", "Origin")
 			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-CSRF-Token")
+			c.Header("Access-Control-Expose-Headers", "X-CSRF-Token")
 			c.Header("Access-Control-Max-Age", "43200")
 		}
 

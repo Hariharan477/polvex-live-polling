@@ -27,8 +27,12 @@ export function SystemStatusCard({ health }: SystemStatusCardProps) {
 
   return (
     <Card
-      title="Backend API Health"
-      subtitle={`Target endpoint: ${env.apiBaseUrl}/health`}
+      title="Service Diagnostics"
+      subtitle={
+        env.diagnosticsEnabled
+          ? `Health endpoint: ${env.apiBaseUrl}/health`
+          : 'Live service health check'
+      }
       headerAction={
         <Button
           variant="secondary"
@@ -74,8 +78,10 @@ export function SystemStatusCard({ health }: SystemStatusCardProps) {
 
       {health.error && (
         <p className="polvex-status-message polvex-status-message--error">
-          {health.error} — Start the Go backend server on{' '}
-          <code>{env.apiBaseUrl}</code> and click &ldquo;Check Health&rdquo;.
+          {health.error}
+          {env.diagnosticsEnabled
+            ? ` — Check backend connectivity (${env.apiBaseUrl}).`
+            : ' — Please try again shortly.'}
         </p>
       )}
     </Card>

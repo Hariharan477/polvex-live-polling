@@ -2,8 +2,10 @@ package redis
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -21,22 +23,9 @@ type Client struct {
 
 // NewClient initializes a configured Redis client pool without performing a blocking ping.
 func NewClient(cfg config.RedisSettings) (*Client, error) {
-	if strings.TrimSpace(cfg.Addr) == "" {
-		return nil, errors.New("redis address is required")
-	}
-	if cfg.DB < 0 {
-		return nil, errors.New("redis DB index cannot be negative")
-	}
-
-	opts := &goredis.Options{
-		Addr:         cfg.Addr,
-		Password:     cfg.Password,
-		DB:           cfg.DB,
-		DialTimeout:  cfg.DialTimeout,
-		ReadTimeout:  cfg.ReadTimeout,
-		WriteTimeout: cfg.WriteTimeout,
-		PoolSize:     cfg.PoolSize,
-		MinIdleConns: cfg.MinIdleConns,
+	opts, err := buildRedisOptions(cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	pingTimeout := cfg.ReadTimeout
@@ -48,6 +37,71 @@ func NewClient(cfg config.RedisSettings) (*Client, error) {
 		client:      goredis.NewClient(opts),
 		pingTimeout: pingTimeout,
 	}, nil
+}
+
+func buildRedisOptions(cfg config.RedisSettings) (*goredis.Options, error) {
+	var opts *goredis.Options
+
+	if rawURL := strings.TrimSpace(cfg.URL); rawURL != "" {
+		parsed, err := goredis.ParseURL(rawURL)
+		if err != nil {
+			return nil, errors.New("invalid redis URL configuration")
+		}
+		opts = parsed
+		if opts.Username == "" && strings.TrimSpace(cfg.Username) != "" {
+			opts.Username = strings.TrimSpace(cfg.Username)
+		}
+		if opts.Password == "" && cfg.Password != "" {
+			opts.Password = cfg.Password
+		}
+		if cfg.TLSEnabled && opts.TLSConfig == nil {
+			opts.TLSConfig = buildRedisTLSConfig(opts.Addr)
+		}
+	} else {
+		if strings.TrimSpace(cfg.Addr) == "" {
+			return nil, errors.New("redis address is required")
+		}
+		if cfg.DB < 0 {
+			return nil, errors.New("redis DB index cannot be negative")
+		}
+		opts = &goredis.Options{
+			Addr:     strings.TrimSpace(cfg.Addr),
+			Username: strings.TrimSpace(cfg.Username),
+			Password: cfg.Password,
+			DB:       cfg.DB,
+		}
+		if cfg.TLSEnabled {
+			opts.TLSConfig = buildRedisTLSConfig(opts.Addr)
+		}
+	}
+
+	if cfg.DialTimeout > 0 {
+		opts.DialTimeout = cfg.DialTimeout
+	}
+	if cfg.ReadTimeout > 0 {
+		opts.ReadTimeout = cfg.ReadTimeout
+	}
+	if cfg.WriteTimeout > 0 {
+		opts.WriteTimeout = cfg.WriteTimeout
+	}
+	if cfg.PoolSize > 0 {
+		opts.PoolSize = cfg.PoolSize
+	}
+	if cfg.MinIdleConns >= 0 {
+		opts.MinIdleConns = cfg.MinIdleConns
+	}
+
+	return opts, nil
+}
+
+func buildRedisTLSConfig(addr string) *tls.Config {
+	tlsCfg := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+	}
+	if host, _, err := net.SplitHostPort(strings.TrimSpace(addr)); err == nil && host != "" {
+		tlsCfg.ServerName = host
+	}
+	return tlsCfg
 }
 
 // Connect initializes a Redis client and verifies connectivity using Ping.

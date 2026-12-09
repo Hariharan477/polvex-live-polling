@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	goredis "github.com/redis/go-redis/v9"
 )
 
 const (
@@ -59,9 +62,12 @@ type MongoSettings struct {
 
 // RedisSettings holds Redis connection and pool settings loaded from environment variables.
 type RedisSettings struct {
+	URL          string
 	Addr         string
+	Username     string
 	Password     string
 	DB           int
+	TLSEnabled   bool
 	DialTimeout  time.Duration
 	ReadTimeout  time.Duration
 	WriteTimeout time.Duration
@@ -71,16 +77,17 @@ type RedisSettings struct {
 
 // AuthSettings holds JWT, password hashing, and cookie security settings.
 type AuthSettings struct {
-	JWTSecret      string
-	JWTIssuer      string
-	AccessTokenTTL time.Duration
-	CookieName     string
-	CSRFCookieName string
-	CookieSecure   bool
-	CookieSameSite http.SameSite
-	CookieDomain   string
-	BcryptCost     int
-	GoogleClientID string
+	JWTSecret        string
+	JWTIssuer        string
+	AccessTokenTTL   time.Duration
+	CookieName       string
+	CSRFCookieName   string
+	CookieSecure     bool
+	CookieSameSite   http.SameSite
+	CookieDomain     string
+	CSRFCookieDomain string
+	BcryptCost       int
+	GoogleClientID   string
 }
 
 // VoteSettings holds anonymous voter cookie and rate-limiting settings.
@@ -96,6 +103,7 @@ type Config struct {
 	AppEnv             string
 	Port               string
 	CORSAllowedOrigins []string
+	TrustedProxies     []string
 	Version            string
 	ReadTimeout        time.Duration
 	WriteTimeout       time.Duration
@@ -128,6 +136,11 @@ func Load() (*Config, error) {
 	origins := parseCSV(rawOrigins)
 	if len(origins) == 0 {
 		origins = []string{defaultCORSAllowedOrigin}
+	}
+
+	trustedProxies, err := parseTrustedProxies(getEnv("TRUSTED_PROXIES", ""))
+	if err != nil {
+		return nil, err
 	}
 
 	version := strings.TrimSpace(getEnv("APP_VERSION", defaultVersion))
@@ -164,6 +177,7 @@ func Load() (*Config, error) {
 		AppEnv:             appEnv,
 		Port:               port,
 		CORSAllowedOrigins: origins,
+		TrustedProxies:     trustedProxies,
 		Version:            version,
 		ReadTimeout:        10 * time.Second,
 		WriteTimeout:       15 * time.Second,
@@ -237,17 +251,21 @@ func loadAuthSettings(appEnv string) (AuthSettings, error) {
 		return AuthSettings{}, fmt.Errorf("BCRYPT_COST (%d) must be between 10 and 16", bcryptCost)
 	}
 
+	cookieDomain := strings.TrimSpace(getEnv("AUTH_COOKIE_DOMAIN", ""))
+	csrfCookieDomain := strings.TrimSpace(getEnv("CSRF_COOKIE_DOMAIN", cookieDomain))
+
 	return AuthSettings{
-		JWTSecret:      jwtSecret,
-		JWTIssuer:      issuer,
-		AccessTokenTTL: time.Duration(ttlMinutes) * time.Minute,
-		CookieName:     cookieName,
-		CSRFCookieName: csrfCookieName,
-		CookieSecure:   cookieSecure,
-		CookieSameSite: sameSite,
-		CookieDomain:   strings.TrimSpace(getEnv("AUTH_COOKIE_DOMAIN", "")),
-		BcryptCost:     bcryptCost,
-		GoogleClientID: strings.TrimSpace(getEnv("GOOGLE_CLIENT_ID", "")),
+		JWTSecret:        jwtSecret,
+		JWTIssuer:        issuer,
+		AccessTokenTTL:   time.Duration(ttlMinutes) * time.Minute,
+		CookieName:       cookieName,
+		CSRFCookieName:   csrfCookieName,
+		CookieSecure:     cookieSecure,
+		CookieSameSite:   sameSite,
+		CookieDomain:     cookieDomain,
+		CSRFCookieDomain: csrfCookieDomain,
+		BcryptCost:       bcryptCost,
+		GoogleClientID:   strings.TrimSpace(getEnv("GOOGLE_CLIENT_ID", "")),
 	}, nil
 }
 
@@ -359,16 +377,43 @@ func loadMongoSettings() (MongoSettings, error) {
 }
 
 func loadRedisSettings() (RedisSettings, error) {
-	addr := strings.TrimSpace(getEnv("REDIS_ADDR", defaultRedisAddr))
-	if addr == "" {
-		return RedisSettings{}, errors.New("REDIS_ADDR cannot be empty")
-	}
-
+	rawURL := strings.TrimSpace(getEnv("REDIS_URL", ""))
+	username := strings.TrimSpace(getEnv("REDIS_USERNAME", ""))
 	password := getEnv("REDIS_PASSWORD", "")
-
-	dbIndex, err := parseNonNegativeInt("REDIS_DB", defaultRedisDB)
+	tlsEnabled, err := parseBool("REDIS_TLS_ENABLED", false)
 	if err != nil {
 		return RedisSettings{}, err
+	}
+
+	var addr string
+	var dbIndex int
+
+	if rawURL != "" {
+		parsedOpts, parseErr := goredis.ParseURL(rawURL)
+		if parseErr != nil {
+			return RedisSettings{}, errors.New("invalid REDIS_URL configuration")
+		}
+		addr = parsedOpts.Addr
+		if parsedOpts.Username != "" {
+			username = parsedOpts.Username
+		}
+		if parsedOpts.Password != "" {
+			password = parsedOpts.Password
+		}
+		dbIndex = parsedOpts.DB
+		if parsedOpts.TLSConfig != nil {
+			tlsEnabled = true
+		}
+	} else {
+		addr = strings.TrimSpace(getEnv("REDIS_ADDR", defaultRedisAddr))
+		if addr == "" {
+			return RedisSettings{}, errors.New("REDIS_ADDR cannot be empty")
+		}
+
+		dbIndex, err = parseNonNegativeInt("REDIS_DB", defaultRedisDB)
+		if err != nil {
+			return RedisSettings{}, err
+		}
 	}
 
 	dialSec, err := parsePositiveInt("REDIS_DIAL_TIMEOUT_SECONDS", defaultRedisDialTimeout)
@@ -401,15 +446,34 @@ func loadRedisSettings() (RedisSettings, error) {
 	}
 
 	return RedisSettings{
+		URL:          rawURL,
 		Addr:         addr,
+		Username:     username,
 		Password:     password,
 		DB:           dbIndex,
+		TLSEnabled:   tlsEnabled,
 		DialTimeout:  time.Duration(dialSec) * time.Second,
 		ReadTimeout:  time.Duration(readSec) * time.Second,
 		WriteTimeout: time.Duration(writeSec) * time.Second,
 		PoolSize:     poolSize,
 		MinIdleConns: minIdle,
 	}, nil
+}
+
+func parseTrustedProxies(raw string) ([]string, error) {
+	items := parseCSV(raw)
+	if len(items) == 0 {
+		return nil, nil
+	}
+	for _, entry := range items {
+		if net.ParseIP(entry) != nil {
+			continue
+		}
+		if _, _, err := net.ParseCIDR(entry); err != nil {
+			return nil, fmt.Errorf("invalid TRUSTED_PROXIES entry %q: must be an IP address or CIDR block", entry)
+		}
+	}
+	return items, nil
 }
 
 func getEnv(key, fallback string) string {

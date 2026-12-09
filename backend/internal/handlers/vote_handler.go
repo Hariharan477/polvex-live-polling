@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/config"
+	"github.com/Hariharan477/polvex-live-polling/backend/internal/middleware"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/models"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/services"
 	"github.com/gin-gonic/gin"
@@ -121,17 +122,24 @@ func (h *VoteHandler) ensureVoterCookies(c *gin.Context) (string, error) {
 	if existingCSRF, csrfErr := c.Cookie(h.authCfg.CSRFCookieName); csrfErr != nil || existingCSRF == "" {
 		csrfToken, genErr := generateRandomHexToken(32)
 		if genErr == nil {
+			csrfDomain := h.authCfg.CSRFCookieDomain
+			if csrfDomain == "" {
+				csrfDomain = h.authCfg.CookieDomain
+			}
 			http.SetCookie(c.Writer, &http.Cookie{
 				Name:     h.authCfg.CSRFCookieName,
 				Value:    csrfToken,
 				Path:     "/",
-				Domain:   h.authCfg.CookieDomain,
+				Domain:   csrfDomain,
 				MaxAge:   int(h.voteCfg.VoterCookieTTL.Seconds()),
 				Secure:   h.authCfg.CookieSecure,
 				HttpOnly: false,
 				SameSite: h.authCfg.CookieSameSite,
 			})
+			c.Header(middleware.CSRFHeaderName, csrfToken)
 		}
+	} else {
+		c.Header(middleware.CSRFHeaderName, existingCSRF)
 	}
 
 	return rawVoterID, nil

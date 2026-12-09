@@ -163,7 +163,7 @@ export function SignupPage({
               </div>
             </div>
             <div className="polvex-auth-preview-widget__caption">
-              MongoDB persistence &amp; Redis counters
+              Watch votes update live
             </div>
           </div>
 
@@ -172,17 +172,19 @@ export function SignupPage({
               <span className="polvex-auth-highlights__bullet" aria-hidden="true">
                 1
               </span>
-              <span>
-                Bcrypt password security &amp; official Google Identity Sign-In
-              </span>
+              <span>Create polls in seconds.</span>
             </li>
             <li className="polvex-auth-highlights__item">
               <span className="polvex-auth-highlights__bullet" aria-hidden="true">
                 2
               </span>
-              <span>
-                Instant share URLs with live preview before publishing
+              <span>Share polls with anyone.</span>
+            </li>
+            <li className="polvex-auth-highlights__item">
+              <span className="polvex-auth-highlights__bullet" aria-hidden="true">
+                3
               </span>
+              <span>Watch votes update live.</span>
             </li>
           </ul>
         </section>

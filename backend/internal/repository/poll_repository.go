@@ -29,6 +29,7 @@ type PollRepository interface {
 	FindByID(ctx context.Context, id string) (*models.Poll, error)
 	FindByShareID(ctx context.Context, shareID string) (*models.Poll, error)
 	ListByCreator(ctx context.Context, creatorID string, page, limit int) ([]models.Poll, int64, error)
+	ListAllByCreator(ctx context.Context, creatorID string) ([]models.Poll, error)
 	Update(ctx context.Context, poll *models.Poll) error
 	Close(ctx context.Context, pollID, creatorID string, updatedAt time.Time) (*models.Poll, error)
 }
@@ -168,6 +169,34 @@ func (r *mongoPollRepository) ListByCreator(
 	}
 
 	return polls, total, nil
+}
+
+func (r *mongoPollRepository) ListAllByCreator(
+	ctx context.Context,
+	creatorID string,
+) ([]models.Poll, error) {
+	creatorObjID, err := bson.ObjectIDFromHex(strings.TrimSpace(creatorID))
+	if err != nil {
+		return []models.Poll{}, nil
+	}
+
+	filter := bson.D{{Key: "creatorId", Value: creatorObjID}}
+	findOpts := options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}})
+
+	cursor, err := r.collection.Find(ctx, filter, findOpts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query creator polls: %w", err)
+	}
+	defer cursor.Close(ctx)
+
+	var polls []models.Poll
+	if err := cursor.All(ctx, &polls); err != nil {
+		return nil, fmt.Errorf("failed to decode creator polls: %w", err)
+	}
+	if polls == nil {
+		polls = []models.Poll{}
+	}
+	return polls, nil
 }
 
 func (r *mongoPollRepository) Update(ctx context.Context, poll *models.Poll) error {
