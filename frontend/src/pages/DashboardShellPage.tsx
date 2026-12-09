@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card } from '@/components/ui';
-import { SystemStatusCard } from '@/features/workspace';
-import type { UseBackendHealthReturn } from '@/hooks/useBackendHealth';
 import { ApiError } from '@/services/apiClient';
 import { getPollSummary } from '@/services/pollService';
 import type { AuthUser } from '@/types/auth';
 import type { WorkspaceSectionId } from '@/types/navigation';
 import type { PollSummary, RecentPollSummary } from '@/types/poll';
-import { getAppEnvironment } from '@/utils/env';
 import {
   buildPollShareUrl,
   copyTextToClipboard,
@@ -17,27 +14,22 @@ import './DashboardShellPage.css';
 import './PollsPages.css';
 
 export interface DashboardShellPageProps {
-  readonly activeSection: WorkspaceSectionId;
-  readonly health: UseBackendHealthReturn;
   readonly user: AuthUser | null;
   readonly onNavigate: (section: WorkspaceSectionId) => void;
   readonly onSelectPoll: (pollId: string) => void;
+  readonly onViewResults: (pollId: string) => void;
   readonly onOpenPublicShare: (shareId: string) => void;
 }
 
 export function DashboardShellPage({
-  activeSection,
-  health,
   user,
   onNavigate,
   onSelectPoll,
+  onViewResults,
   onOpenPublicShare,
 }: DashboardShellPageProps) {
-  const { diagnosticsEnabled } = getAppEnvironment();
-  const isDiagnostics = diagnosticsEnabled && activeSection === 'diagnostics';
-
   const [summary, setSummary] = useState<PollSummary | null>(null);
-  const [isLoading, setIsLoading] = useState(!isDiagnostics);
+  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copiedPollId, setCopiedPollId] = useState<string | null>(null);
 
@@ -67,15 +59,12 @@ export function DashboardShellPage({
   }, []);
 
   useEffect(() => {
-    if (isDiagnostics) {
-      return;
-    }
     const controller = new AbortController();
     void loadSummary(controller.signal);
     return () => {
       controller.abort();
     };
-  }, [isDiagnostics, loadSummary]);
+  }, [loadSummary]);
 
   async function handleCopyShareLink(poll: RecentPollSummary): Promise<void> {
     const ok = await copyTextToClipboard(buildPollShareUrl(poll.shareId));
@@ -100,15 +89,12 @@ export function DashboardShellPage({
         </div>
 
         <h1 id="polvex-hero-title" className="polvex-hero__title">
-          {isDiagnostics
-            ? 'Service Diagnostics'
-            : 'Your Polling Command Center'}
+          Your Polling Command Center
         </h1>
 
         <p className="polvex-hero__description">
-          {isDiagnostics
-            ? 'Administrative health verification for authorized operators.'
-            : 'Create audience polls in seconds, share instant links anywhere, and track live responses in real time.'}
+          Create audience polls in seconds, share instant links anywhere, and
+          track live responses in real time.
         </p>
 
         <div className="polvex-hero__actions">
@@ -128,25 +114,10 @@ export function DashboardShellPage({
           >
             View My Polls
           </Button>
-          {diagnosticsEnabled && (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                onNavigate(isDiagnostics ? 'overview' : 'diagnostics');
-                if (!isDiagnostics) {
-                  health.refresh();
-                }
-              }}
-            >
-              {isDiagnostics ? 'Back to Dashboard' : 'Service Diagnostics'}
-            </Button>
-          )}
         </div>
       </section>
 
-      {isDiagnostics ? (
-        <SystemStatusCard health={health} />
-      ) : error ? (
+      {error ? (
         <Card title="Dashboard Unavailable">
           <div className="polvex-alert-error" role="alert">
             {error}
@@ -328,6 +299,15 @@ export function DashboardShellPage({
                         <Button
                           size="sm"
                           variant="primary"
+                          onClick={() => {
+                            onViewResults(item.id);
+                          }}
+                        >
+                          View Live Results
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
                           onClick={() => {
                             onSelectPoll(item.id);
                           }}

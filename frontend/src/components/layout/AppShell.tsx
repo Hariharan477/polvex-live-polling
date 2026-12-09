@@ -2,7 +2,6 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { Container } from '@/components/ui';
 import type { AuthUser } from '@/types/auth';
-import type { ServiceState } from '@/types/health';
 import type { NavItem, WorkspaceSectionId } from '@/types/navigation';
 import { Header } from './Header';
 import { Sidebar } from './Sidebar';
@@ -11,7 +10,6 @@ import './AppShell.css';
 export interface AppShellProps {
   readonly navItems: readonly NavItem[];
   readonly activeSection: WorkspaceSectionId;
-  readonly backendState: ServiceState;
   readonly user: AuthUser | null;
   readonly isLoggingOut: boolean;
   readonly onLogout: () => void;
@@ -22,7 +20,6 @@ export interface AppShellProps {
 export function AppShell({
   navItems,
   activeSection,
-  backendState,
   user,
   isLoggingOut,
   onLogout,
@@ -34,7 +31,6 @@ export function AppShell({
   return (
     <div className="polvex-shell">
       <Header
-        backendState={backendState}
         activeSection={activeSection}
         isSidebarOpen={isSidebarOpen}
         onToggleSidebar={() => {
@@ -51,6 +47,9 @@ export function AppShell({
           items={navItems}
           activeSection={activeSection}
           isOpen={isSidebarOpen}
+          user={user}
+          isLoggingOut={isLoggingOut}
+          onLogout={onLogout}
           onSelectSection={onSelectSection}
           onClose={() => {
             setIsSidebarOpen(false);

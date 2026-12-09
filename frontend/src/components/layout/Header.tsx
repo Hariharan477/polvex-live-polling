@@ -1,12 +1,10 @@
-import { Badge, Button } from '@/components/ui';
+import { Button } from '@/components/ui';
 import type { AuthUser } from '@/types/auth';
-import type { ServiceState } from '@/types/health';
 import type { WorkspaceSectionId } from '@/types/navigation';
-import { getAppEnvironment } from '@/utils/env';
+import { getUserInitials } from '@/utils/user';
 import './Header.css';
 
 export interface HeaderProps {
-  readonly backendState: ServiceState;
   readonly activeSection: WorkspaceSectionId;
   readonly isSidebarOpen: boolean;
   readonly onToggleSidebar: () => void;
@@ -25,33 +23,7 @@ const TOP_NAV_LINKS: readonly {
   { id: 'create-poll', label: 'Create Poll' },
 ];
 
-function getStatusBadgeProps(state: ServiceState): {
-  tone: 'success' | 'warning' | 'error';
-  label: string;
-} {
-  switch (state) {
-    case 'healthy':
-      return { tone: 'success', label: 'API Online' };
-    case 'degraded':
-      return { tone: 'warning', label: 'API Degraded' };
-    case 'offline':
-      return { tone: 'error', label: 'API Offline' };
-  }
-}
-
-function getInitials(fullName: string): string {
-  const parts = fullName.trim().split(/\s+/);
-  if (parts.length === 0 || !parts[0]) {
-    return 'PX';
-  }
-  const first = parts[0].charAt(0).toUpperCase();
-  const second =
-    parts.length > 1 && parts[1] ? parts[1].charAt(0).toUpperCase() : '';
-  return `${first}${second}`;
-}
-
 export function Header({
-  backendState,
   activeSection,
   isSidebarOpen,
   onToggleSidebar,
@@ -60,9 +32,6 @@ export function Header({
   isLoggingOut,
   onLogout,
 }: HeaderProps) {
-  const { diagnosticsEnabled } = getAppEnvironment();
-  const statusBadge = getStatusBadgeProps(backendState);
-
   return (
     <header className="polvex-header">
       <div className="polvex-header__left">
@@ -73,28 +42,37 @@ export function Header({
             isSidebarOpen ? 'Close navigation menu' : 'Open navigation menu'
           }
           aria-expanded={isSidebarOpen}
+          aria-controls="polvex-mobile-drawer"
           onClick={onToggleSidebar}
         >
           <span aria-hidden="true">{isSidebarOpen ? '✕' : '☰'}</span>
         </button>
 
-        <div className="polvex-header__brand">
+        <button
+          type="button"
+          className="polvex-header__brand-btn"
+          onClick={() => {
+            onSelectSection('overview');
+          }}
+        >
           <span className="polvex-header__logo" aria-hidden="true">
             PX
           </span>
-          <div className="polvex-header__brand-text">
+          <span className="polvex-header__brand-text">
             <span className="polvex-header__title">POLVEX</span>
             <span className="polvex-header__tagline">
               Live Audience Polling
             </span>
-          </div>
-        </div>
+          </span>
+        </button>
 
         <nav className="polvex-header__nav" aria-label="Primary navigation">
           {TOP_NAV_LINKS.map((item) => {
             const isActive =
               activeSection === item.id ||
-              (item.id === 'polls' && activeSection === 'poll-details');
+              (item.id === 'polls' &&
+                (activeSection === 'poll-details' ||
+                  activeSection === 'poll-results'));
             return (
               <button
                 key={item.id}
@@ -102,6 +80,7 @@ export function Header({
                 className={`polvex-header__nav-btn ${
                   isActive ? 'polvex-header__nav-btn--active' : ''
                 }`}
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => {
                   onSelectSection(item.id);
                 }}
@@ -114,17 +93,11 @@ export function Header({
       </div>
 
       <div className="polvex-header__right">
-        {diagnosticsEnabled && (
-          <Badge tone={statusBadge.tone} showDot>
-            {statusBadge.label}
-          </Badge>
-        )}
-
         {user && (
           <>
             <div className="polvex-header__user-chip">
               <span className="polvex-header__avatar" aria-hidden="true">
-                {getInitials(user.fullName)}
+                {getUserInitials(user.fullName)}
               </span>
               <div className="polvex-header__user">
                 <span className="polvex-header__user-name">

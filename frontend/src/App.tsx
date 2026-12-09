@@ -3,19 +3,18 @@ import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { AppShell } from '@/components/layout';
 import { AuthProvider } from '@/context/AuthContext';
 import { useAuth } from '@/hooks/useAuth';
-import { useBackendHealth } from '@/hooks/useBackendHealth';
 import { CreatePollPage } from '@/pages/CreatePollPage';
 import { DashboardShellPage } from '@/pages/DashboardShellPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { MyPollsPage } from '@/pages/MyPollsPage';
 import { PollDetailsPage } from '@/pages/PollDetailsPage';
+import { PollOwnerResultsPage } from '@/pages/PollOwnerResultsPage';
 import { PublicPollPage } from '@/pages/PublicPollPage';
 import { SignupPage } from '@/pages/SignupPage';
 import type { AppRoute } from '@/types/auth';
 import type { NavItem, WorkspaceSectionId } from '@/types/navigation';
-import { getAppEnvironment } from '@/utils/env';
 
-const BASE_NAV_ITEMS: readonly NavItem[] = [
+const NAV_ITEMS: readonly NavItem[] = [
   {
     id: 'overview',
     label: 'Dashboard',
@@ -33,12 +32,6 @@ const BASE_NAV_ITEMS: readonly NavItem[] = [
   },
 ];
 
-const DIAGNOSTICS_NAV_ITEM: NavItem = {
-  id: 'diagnostics',
-  label: 'Service Diagnostics',
-  description: 'Authorized health diagnostics',
-};
-
 function resolveRouteFromPathname(pathname: string): AppRoute {
   if (pathname === '/signup') {
     return { name: 'signup' };
@@ -54,6 +47,13 @@ function resolveRouteFromPathname(pathname: string): AppRoute {
   }
   if (pathname === '/polls') {
     return { name: 'polls' };
+  }
+  const ownerResultsMatch = /^\/polls\/([^/]+)\/results$/.exec(pathname);
+  if (ownerResultsMatch?.[1]) {
+    const pollId = decodeURIComponent(ownerResultsMatch[1]);
+    if (pollId) {
+      return { name: 'poll-results', pollId };
+    }
   }
   if (pathname.startsWith('/polls/')) {
     const pollId = decodeURIComponent(pathname.slice('/polls/'.length));
@@ -84,6 +84,8 @@ function routeToPath(route: AppRoute): string {
       return '/polls/new';
     case 'poll-details':
       return `/polls/${encodeURIComponent(route.pollId)}`;
+    case 'poll-results':
+      return `/polls/${encodeURIComponent(route.pollId)}/results`;
     case 'public-share':
       return `/share/${encodeURIComponent(route.shareId)}`;
   }
@@ -95,6 +97,8 @@ function routeToSection(route: AppRoute): WorkspaceSectionId {
       return 'create-poll';
     case 'poll-details':
       return 'poll-details';
+    case 'poll-results':
+      return 'poll-results';
     case 'dashboard':
       return 'overview';
     default:
@@ -103,20 +107,13 @@ function routeToSection(route: AppRoute): WorkspaceSectionId {
 }
 
 function AppContent() {
-  const { diagnosticsEnabled } = getAppEnvironment();
   const { status, user, isAuthenticated, logout } = useAuth();
-  const health = useBackendHealth();
-  const navItems = diagnosticsEnabled
-    ? [...BASE_NAV_ITEMS, DIAGNOSTICS_NAV_ITEM]
-    : BASE_NAV_ITEMS;
   const [route, setRoute] = useState<AppRoute>(() =>
     resolveRouteFromPathname(window.location.pathname),
   );
-  const [diagnosticsMode, setDiagnosticsMode] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const navigate = useCallback((nextRoute: AppRoute) => {
-    setDiagnosticsMode(false);
     setRoute(nextRoute);
     const targetPath = routeToPath(nextRoute);
     if (window.location.pathname !== targetPath) {
@@ -126,7 +123,6 @@ function AppContent() {
 
   useEffect(() => {
     const handlePopState = () => {
-      setDiagnosticsMode(false);
       setRoute(resolveRouteFromPathname(window.location.pathname));
     };
     window.addEventListener('popstate', handlePopState);
@@ -166,35 +162,21 @@ function AppContent() {
 
   const handleSelectSection = useCallback(
     (section: WorkspaceSectionId) => {
-      if (section === 'diagnostics' && diagnosticsEnabled) {
-        setDiagnosticsMode(true);
-        if (route.name !== 'dashboard') {
-          setRoute({ name: 'dashboard' });
-          if (window.location.pathname !== '/dashboard') {
-            window.history.pushState(null, '', '/dashboard');
-          }
-        }
-        return;
-      }
-
-      setDiagnosticsMode(false);
       switch (section) {
         case 'polls':
+        case 'poll-details':
+        case 'poll-results':
           navigate({ name: 'polls' });
           break;
         case 'create-poll':
           navigate({ name: 'create-poll' });
           break;
         case 'overview':
-        case 'diagnostics':
           navigate({ name: 'dashboard' });
-          break;
-        case 'poll-details':
-          navigate({ name: 'polls' });
           break;
       }
     },
-    [diagnosticsEnabled, navigate, route.name],
+    [navigate],
   );
 
   // Public shared poll route is accessible without authentication.
@@ -255,17 +237,13 @@ function AppContent() {
     );
   }
 
-  const activeSection: WorkspaceSectionId =
-    diagnosticsMode && diagnosticsEnabled
-      ? 'diagnostics'
-      : routeToSection(route);
+  const activeSection: WorkspaceSectionId = routeToSection(route);
 
   return (
     <ProtectedRoute onUnauthenticated={handleUnauthenticated}>
       <AppShell
-        navItems={navItems}
+        navItems={NAV_ITEMS}
         activeSection={activeSection}
-        backendState={health.state}
         user={user}
         isLoggingOut={isLoggingOut}
         onLogout={() => {
@@ -295,6 +273,9 @@ function AppContent() {
             onSelectPoll={(pollId) => {
               navigate({ name: 'poll-details', pollId });
             }}
+            onViewResults={(pollId) => {
+              navigate({ name: 'poll-results', pollId });
+            }}
             onOpenPublicShare={(shareId) => {
               navigate({ name: 'public-share', shareId });
             }}
@@ -307,20 +288,36 @@ function AppContent() {
             onBack={() => {
               navigate({ name: 'polls' });
             }}
+            onViewResults={(pollId) => {
+              navigate({ name: 'poll-results', pollId });
+            }}
             onOpenPublicShare={(shareId) => {
               navigate({ name: 'public-share', shareId });
             }}
           />
         )}
 
+        {route.name === 'poll-results' && (
+          <PollOwnerResultsPage
+            pollId={route.pollId}
+            onBackToPolls={() => {
+              navigate({ name: 'polls' });
+            }}
+            onOpenDetails={(pollId) => {
+              navigate({ name: 'poll-details', pollId });
+            }}
+          />
+        )}
+
         {route.name === 'dashboard' && (
           <DashboardShellPage
-            activeSection={activeSection}
-            health={health}
             user={user}
             onNavigate={handleSelectSection}
             onSelectPoll={(pollId) => {
               navigate({ name: 'poll-details', pollId });
+            }}
+            onViewResults={(pollId) => {
+              navigate({ name: 'poll-results', pollId });
             }}
             onOpenPublicShare={(shareId) => {
               navigate({ name: 'public-share', shareId });

@@ -13,6 +13,7 @@ import './PollsPages.css';
 export interface MyPollsPageProps {
   readonly onCreatePoll: () => void;
   readonly onSelectPoll: (pollId: string) => void;
+  readonly onViewResults: (pollId: string) => void;
   readonly onOpenPublicShare: (shareId: string) => void;
 }
 
@@ -21,6 +22,7 @@ const PAGE_LIMIT = 6;
 export function MyPollsPage({
   onCreatePoll,
   onSelectPoll,
+  onViewResults,
   onOpenPublicShare,
 }: MyPollsPageProps) {
   const [page, setPage] = useState(1);
@@ -200,6 +202,16 @@ export function MyPollsPage({
                       <Button
                         size="sm"
                         variant="primary"
+                        onClick={() => {
+                          onViewResults(poll.id);
+                        }}
+                      >
+                        View Live Results
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        variant="secondary"
                         onClick={() => {
                           onSelectPoll(poll.id);
                         }}

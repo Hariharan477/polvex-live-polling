@@ -212,7 +212,31 @@ func TestPollHandlersEndToEnd(t *testing.T) {
 		t.Fatalf("creator B should see 0 polls, got %+v", listB)
 	}
 
-	// 4. Creator B cannot modify or close Creator A's poll (403 Forbidden)
+	// 4. Creator B cannot access private details/results setup, modify, or close Creator A's poll (401/403)
+	unauthGetReq := httptest.NewRequest(http.MethodGet, "/api/v1/polls/"+createBody.Poll.ID, nil)
+	unauthGetRec := httptest.NewRecorder()
+	engine.ServeHTTP(unauthGetRec, unauthGetReq)
+	if unauthGetRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 Unauthorized on unauthenticated /polls/:id, got %d", unauthGetRec.Code)
+	}
+
+	nonOwnerGetReq := httptest.NewRequest(http.MethodGet, "/api/v1/polls/"+createBody.Poll.ID, nil)
+	nonOwnerGetReq.AddCookie(cookieB)
+	nonOwnerGetRec := httptest.NewRecorder()
+	engine.ServeHTTP(nonOwnerGetRec, nonOwnerGetReq)
+	if nonOwnerGetRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden on non-owner /polls/:id, got %d", nonOwnerGetRec.Code)
+	}
+
+	ownerGetReq := httptest.NewRequest(http.MethodGet, "/api/v1/polls/"+createBody.Poll.ID, nil)
+	ownerGetReq.AddCookie(cookieA)
+	ownerGetRec := httptest.NewRecorder()
+	engine.ServeHTTP(ownerGetRec, ownerGetReq)
+	if ownerGetRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK on owner /polls/:id, got %d", ownerGetRec.Code)
+	}
+
+	// Creator B cannot modify Creator A's poll (403 Forbidden)
 	updBReq := httptest.NewRequest(http.MethodPatch, "/api/v1/polls/"+createBody.Poll.ID, bytes.NewReader([]byte(`{"question":"Tampered question?"}`)))
 	updBReq.Header.Set("Content-Type", "application/json")
 	updBReq.Header.Set("Origin", "http://localhost:5173")

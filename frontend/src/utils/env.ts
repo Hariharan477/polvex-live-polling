@@ -9,13 +9,11 @@ function trimTrailingSlash(url: string): string {
 export interface AppEnvironment {
   readonly apiBaseUrl: string;
   readonly googleClientId: string | null;
-  readonly diagnosticsEnabled: boolean;
 }
 
 export function getAppEnvironment(): AppEnvironment {
   const rawApiUrl = import.meta.env.VITE_API_BASE_URL?.trim();
   const rawGoogleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim();
-  const rawDiagnosticsFlag = import.meta.env.VITE_ENABLE_DIAGNOSTICS?.trim();
 
   return {
     apiBaseUrl: trimTrailingSlash(
@@ -25,6 +23,5 @@ export function getAppEnvironment(): AppEnvironment {
       rawGoogleClientId && rawGoogleClientId.length > 0
         ? rawGoogleClientId
         : null,
-    diagnosticsEnabled: import.meta.env.DEV || rawDiagnosticsFlag === 'true',
   };
 }

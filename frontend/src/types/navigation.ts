@@ -1,9 +1,9 @@
 export type WorkspaceSectionId =
+  | 'overview'
   | 'polls'
   | 'create-poll'
   | 'poll-details'
-  | 'overview'
-  | 'diagnostics';
+  | 'poll-results';
 
 export interface NavItem {
   readonly id: WorkspaceSectionId;

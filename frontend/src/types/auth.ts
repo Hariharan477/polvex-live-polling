@@ -35,4 +35,5 @@ export type AppRoute =
   | { readonly name: 'polls' }
   | { readonly name: 'create-poll' }
   | { readonly name: 'poll-details'; readonly pollId: string }
+  | { readonly name: 'poll-results'; readonly pollId: string }
   | { readonly name: 'public-share'; readonly shareId: string };

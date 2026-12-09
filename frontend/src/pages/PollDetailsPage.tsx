@@ -15,6 +15,7 @@ import './PollsPages.css';
 export interface PollDetailsPageProps {
   readonly pollId: string;
   readonly onBack: () => void;
+  readonly onViewResults: (pollId: string) => void;
   readonly onOpenPublicShare: (shareId: string) => void;
 }
 
@@ -26,6 +27,7 @@ interface OptionDraft {
 export function PollDetailsPage({
   pollId,
   onBack,
+  onViewResults,
   onOpenPublicShare,
 }: PollDetailsPageProps) {
   const descriptionId = useId();
@@ -237,6 +239,14 @@ export function PollDetailsPage({
         <div className="polvex-page-header__actions">
           <Button variant="ghost" onClick={onBack}>
             Back to My Polls
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => {
+              onViewResults(poll.id);
+            }}
+          >
+            View Live Results
           </Button>
           {isOpen && !isEditing && (
             <Button
