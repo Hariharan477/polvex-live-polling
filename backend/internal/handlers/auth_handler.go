@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/config"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/middleware"
@@ -12,6 +13,8 @@ import (
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/services"
 	"github.com/gin-gonic/gin"
 )
+
+const minCSRFCookieTTL = 24 * time.Hour
 
 // AuthHandler handles user registration, login, logout, and session endpoints.
 type AuthHandler struct {
@@ -25,6 +28,30 @@ func NewAuthHandler(authService services.AuthService, authCfg config.AuthSetting
 		authService: authService,
 		authCfg:     authCfg,
 	}
+}
+
+// CSRFToken handles GET /api/v1/auth/csrf to issue or confirm a double-submit CSRF cookie
+// for unauthenticated and returning browser visitors before submitting auth forms.
+func (h *AuthHandler) CSRFToken(c *gin.Context) {
+	if existingCSRF, err := c.Cookie(h.authCfg.CSRFCookieName); err == nil && isValidCSRFTokenFormat(existingCSRF) {
+		c.Header(middleware.CSRFHeaderName, existingCSRF)
+		c.JSON(http.StatusOK, gin.H{"csrfToken": existingCSRF})
+		return
+	}
+
+	csrfToken, err := generateCSRFToken()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
+			Error:      "internal_server_error",
+			Message:    "Unable to initialize CSRF protection",
+			StatusCode: http.StatusInternalServerError,
+		})
+		return
+	}
+
+	h.writeCookie(c, h.authCfg.CSRFCookieName, h.csrfCookieDomain(), csrfToken, h.csrfCookieMaxAge(), false)
+	c.Header(middleware.CSRFHeaderName, csrfToken)
+	c.JSON(http.StatusOK, gin.H{"csrfToken": csrfToken})
 }
 
 // Register handles POST /api/v1/auth/register.
@@ -136,7 +163,23 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	}
 
 	h.clearCookie(c, h.authCfg.CookieName, h.authCfg.CookieDomain, true)
-	h.clearCookie(c, h.authCfg.CSRFCookieName, h.authCfg.CSRFCookieDomain, false)
+	// Clear the CSRF cookie on logout, or rotate it when an anonymous voter session cookie
+	// remains so subsequent logins/votes still have a valid synchronized CSRF token.
+	hasOtherSession := false
+	for _, ck := range c.Request.Cookies() {
+		if ck.Name != "" && ck.Name != h.authCfg.CookieName && ck.Name != h.authCfg.CSRFCookieName && ck.Value != "" {
+			hasOtherSession = true
+			break
+		}
+	}
+	if hasOtherSession {
+		if csrfToken, genErr := generateCSRFToken(); genErr == nil {
+			h.writeCookie(c, h.authCfg.CSRFCookieName, h.csrfCookieDomain(), csrfToken, h.csrfCookieMaxAge(), false)
+			c.Header(middleware.CSRFHeaderName, csrfToken)
+		}
+	} else {
+		h.clearCookie(c, h.authCfg.CSRFCookieName, h.authCfg.CSRFCookieDomain, false)
+	}
 
 	c.JSON(http.StatusOK, models.MessageResponse{
 		Message: "Logged out successfully",
@@ -173,10 +216,10 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		return
 	}
 
-	if existingCSRF, err := c.Cookie(h.authCfg.CSRFCookieName); err != nil || existingCSRF == "" {
+	if existingCSRF, err := c.Cookie(h.authCfg.CSRFCookieName); err != nil || !isValidCSRFTokenFormat(existingCSRF) {
 		if csrfToken, genErr := generateCSRFToken(); genErr == nil {
 			csrfDomain := h.csrfCookieDomain()
-			h.writeCookie(c, h.authCfg.CSRFCookieName, csrfDomain, csrfToken, int(h.authCfg.AccessTokenTTL.Seconds()), false)
+			h.writeCookie(c, h.authCfg.CSRFCookieName, csrfDomain, csrfToken, h.csrfCookieMaxAge(), false)
 			c.Header(middleware.CSRFHeaderName, csrfToken)
 		}
 	} else {
@@ -268,9 +311,17 @@ func (h *AuthHandler) setSessionCookies(c *gin.Context, jwtToken string) error {
 
 	maxAge := int(h.authCfg.AccessTokenTTL.Seconds())
 	h.writeCookie(c, h.authCfg.CookieName, h.authCfg.CookieDomain, jwtToken, maxAge, true)
-	h.writeCookie(c, h.authCfg.CSRFCookieName, h.csrfCookieDomain(), csrfToken, maxAge, false)
+	h.writeCookie(c, h.authCfg.CSRFCookieName, h.csrfCookieDomain(), csrfToken, h.csrfCookieMaxAge(), false)
 	c.Header(middleware.CSRFHeaderName, csrfToken)
 	return nil
+}
+
+func (h *AuthHandler) csrfCookieMaxAge() int {
+	ttl := h.authCfg.AccessTokenTTL
+	if ttl < minCSRFCookieTTL {
+		ttl = minCSRFCookieTTL
+	}
+	return int(ttl.Seconds())
 }
 
 func (h *AuthHandler) csrfCookieDomain() string {
@@ -312,4 +363,12 @@ func generateCSRFToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(buf), nil
+}
+
+func isValidCSRFTokenFormat(token string) bool {
+	if len(token) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(token)
+	return err == nil
 }

@@ -205,7 +205,8 @@ Do **not** commit real secrets or `.env` files to source control. Always copy `.
 | :--- | :--- | :--- |
 | `GET /api/v1/health` | Public | Server liveness (`200 OK`) |
 | `GET /api/v1/ready` | Public | MongoDB & Redis readiness (`200 OK` / `503`) |
-| `POST /api/v1/auth/register` | Public | Email signup, issues session + CSRF cookies |
+| `GET /api/v1/auth/csrf` | Public | Bootstraps double-submit CSRF cookie and `X-CSRF-Token` |
+| `POST /api/v1/auth/register` | Public / CSRF | Email signup, issues session + CSRF cookies |
 | `POST /api/v1/auth/login` | Public | Email login, issues session + CSRF cookies |
 | `POST /api/v1/auth/google` | Public | Google ID token login |
 | `POST /api/v1/auth/logout` | Cookie + CSRF | Revokes JWT `jti` in Redis and clears cookies |

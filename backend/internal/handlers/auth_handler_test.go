@@ -365,3 +365,210 @@ func TestGoogleAuthHandlerFlow(t *testing.T) {
 		t.Fatalf("expected 409 Conflict for existing local account, got %d (%s)", conflictRec.Code, conflictRec.Body.String())
 	}
 }
+
+func TestAuthCSRFLifecycleAndBootstrap(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	repo := newStubUserRepo()
+	revStore := &stubRevocationStore{revoked: make(map[string]bool)}
+	authCfg := testAuthSettings()
+	verifier := stubGoogleVerifier{
+		verifyFn: func(_ context.Context, rawIDToken, _ string) (*services.GoogleClaims, error) {
+			if rawIDToken == "valid-google-token" {
+				return &services.GoogleClaims{
+					Sub:           "google-sub-csrf-1",
+					Email:         "google.csrf@example.com",
+					EmailVerified: true,
+					Name:          "Google CSRF",
+				}, nil
+			}
+			return nil, services.ErrInvalidToken
+		},
+	}
+	authSvc := services.NewAuthServiceWithDependencies(repo, authCfg, verifier, revStore)
+	handler := NewAuthHandler(authSvc, authCfg)
+
+	engine := gin.New()
+	engine.Use(middleware.CSRFProtection(
+		[]string{"http://localhost:5173"},
+		[]string{authCfg.CookieName, "polvex_voter_id"},
+		authCfg.CSRFCookieName,
+	))
+	engine.GET("/api/v1/auth/csrf", handler.CSRFToken)
+	engine.POST("/api/v1/auth/register", handler.Register)
+	engine.POST("/api/v1/auth/login", handler.Login)
+	engine.POST("/api/v1/auth/google", handler.GoogleLogin)
+	engine.POST("/api/v1/auth/logout", handler.Logout)
+	engine.GET("/api/v1/auth/me", middleware.RequireAuth(authSvc, authCfg.CookieName), handler.Me)
+
+	// 1-2. Fresh browser (no cookies): /auth/me fails 401, /auth/csrf bootstraps CSRF cookie + header + body
+	meUnauth := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	meUnauthRec := httptest.NewRecorder()
+	engine.ServeHTTP(meUnauthRec, meUnauth)
+	if meUnauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on initial /me, got %d", meUnauthRec.Code)
+	}
+
+	csrfReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/csrf", nil)
+	csrfReq.Header.Set("Origin", "http://localhost:5173")
+	csrfRec := httptest.NewRecorder()
+	engine.ServeHTTP(csrfRec, csrfReq)
+	if csrfRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /auth/csrf, got %d", csrfRec.Code)
+	}
+
+	var csrfBody struct {
+		CSRFToken string `json:"csrfToken"`
+	}
+	if err := json.Unmarshal(csrfRec.Body.Bytes(), &csrfBody); err != nil {
+		t.Fatalf("failed to decode csrf body: %v", err)
+	}
+	if len(csrfBody.CSRFToken) != 64 || csrfRec.Header().Get(middleware.CSRFHeaderName) != csrfBody.CSRFToken {
+		t.Fatalf("expected matching 64-char hex CSRF token in header and body, got %+v", csrfBody)
+	}
+
+	var csrfCookie *http.Cookie
+	for _, ck := range csrfRec.Result().Cookies() {
+		if ck.Name == authCfg.CSRFCookieName {
+			csrfCookie = ck
+		}
+	}
+	if csrfCookie == nil || csrfCookie.Value != csrfBody.CSRFToken || csrfCookie.HttpOnly {
+		t.Fatalf("expected non-HttpOnly matching CSRF cookie, got %+v", csrfCookie)
+	}
+
+	// 8, 9, 10. Missing, invalid, and mismatched CSRF tokens rejected with 403
+	regBody := []byte(`{"fullName":"CSRF Tester","email":"csrf@example.com","password":"Password123"}`)
+	for _, tc := range []struct {
+		name   string
+		header string
+	}{
+		{"missing", ""},
+		{"invalid", "not-valid-csrf"},
+		{"mismatched", strings.Repeat("a", 64)},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewReader(regBody))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://localhost:5173")
+		req.AddCookie(csrfCookie)
+		if tc.header != "" {
+			req.Header.Set(middleware.CSRFHeaderName, tc.header)
+		}
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s CSRF token case expected 403, got %d (%s)", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 4 & 11. Valid CSRF token succeeds on email signup and rotates session cookies
+	validRegReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", bytes.NewReader(regBody))
+	validRegReq.Header.Set("Content-Type", "application/json")
+	validRegReq.Header.Set("Origin", "http://localhost:5173")
+	validRegReq.Header.Set(middleware.CSRFHeaderName, csrfCookie.Value)
+	validRegReq.AddCookie(csrfCookie)
+	validRegRec := httptest.NewRecorder()
+	engine.ServeHTTP(validRegRec, validRegReq)
+	if validRegRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created on valid CSRF signup, got %d (%s)", validRegRec.Code, validRegRec.Body.String())
+	}
+
+	var sessionAuth, sessionCSRF *http.Cookie
+	for _, ck := range validRegRec.Result().Cookies() {
+		if ck.Name == authCfg.CookieName {
+			sessionAuth = ck
+		}
+		if ck.Name == authCfg.CSRFCookieName {
+			sessionCSRF = ck
+		}
+	}
+	if sessionAuth == nil || sessionCSRF == nil {
+		t.Fatal("expected rotated auth and CSRF cookies after registration")
+	}
+
+	// 7. Logout while an anonymous polvex_voter_id cookie is ALSO present must keep/rotate CSRF cookie cleanly
+	voterCookie := &http.Cookie{Name: "polvex_voter_id", Value: strings.Repeat("b", 64), HttpOnly: true}
+	logoutReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+	logoutReq.Header.Set("Origin", "http://localhost:5173")
+	logoutReq.Header.Set(middleware.CSRFHeaderName, sessionCSRF.Value)
+	logoutReq.AddCookie(sessionAuth)
+	logoutReq.AddCookie(sessionCSRF)
+	logoutReq.AddCookie(voterCookie)
+	logoutRec := httptest.NewRecorder()
+	engine.ServeHTTP(logoutRec, logoutReq)
+	if logoutRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK on logout, got %d", logoutRec.Code)
+	}
+
+	var postLogoutCSRF *http.Cookie
+	for _, ck := range logoutRec.Result().Cookies() {
+		if ck.Name == authCfg.CSRFCookieName {
+			postLogoutCSRF = ck
+		}
+	}
+	if postLogoutCSRF == nil || postLogoutCSRF.MaxAge < 0 || postLogoutCSRF.Value == "" {
+		t.Fatalf("expected rotated valid CSRF cookie when polvex_voter_id remains after logout, got %+v", postLogoutCSRF)
+	}
+
+	// 3 & 6. Next email login (with polvex_voter_id + rotated CSRF) checks invalid credentials cleanly (401) and valid login succeeds (200)
+	badLoginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader([]byte(`{"email":"csrf@example.com","password":"WrongPassword1"}`)))
+	badLoginReq.Header.Set("Content-Type", "application/json")
+	badLoginReq.Header.Set("Origin", "http://localhost:5173")
+	badLoginReq.Header.Set(middleware.CSRFHeaderName, postLogoutCSRF.Value)
+	badLoginReq.AddCookie(postLogoutCSRF)
+	badLoginReq.AddCookie(voterCookie)
+	badLoginRec := httptest.NewRecorder()
+	engine.ServeHTTP(badLoginRec, badLoginReq)
+	if badLoginRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for wrong password (not CSRF 403), got %d (%s)", badLoginRec.Code, badLoginRec.Body.String())
+	}
+
+	goodLoginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader([]byte(`{"email":"csrf@example.com","password":"Password123"}`)))
+	goodLoginReq.Header.Set("Content-Type", "application/json")
+	goodLoginReq.Header.Set("Origin", "http://localhost:5173")
+	goodLoginReq.Header.Set(middleware.CSRFHeaderName, postLogoutCSRF.Value)
+	goodLoginReq.AddCookie(postLogoutCSRF)
+	goodLoginReq.AddCookie(voterCookie)
+	goodLoginRec := httptest.NewRecorder()
+	engine.ServeHTTP(goodLoginRec, goodLoginReq)
+	if goodLoginRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK on login with voter+CSRF cookies, got %d (%s)", goodLoginRec.Code, goodLoginRec.Body.String())
+	}
+
+	// 5 & 12. Expired session on /me returns 401 -> fresh /auth/csrf -> Google login succeeds with 200
+	expiredCfg := authCfg
+	expiredCfg.AccessTokenTTL = -time.Minute
+	expiredAuthSvc := services.NewAuthServiceWithDependencies(repo, expiredCfg, verifier, revStore)
+	_, expiredTok, _ := expiredAuthSvc.Login(context.Background(), models.LoginRequest{Email: "csrf@example.com", Password: "Password123"})
+
+	expiredMeReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	expiredMeReq.AddCookie(&http.Cookie{Name: authCfg.CookieName, Value: expiredTok})
+	expiredMeRec := httptest.NewRecorder()
+	engine.ServeHTTP(expiredMeRec, expiredMeReq)
+	if expiredMeRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on expired session /me, got %d", expiredMeRec.Code)
+	}
+
+	csrfReq2 := httptest.NewRequest(http.MethodGet, "/api/v1/auth/csrf", nil)
+	csrfReq2.Header.Set("Origin", "http://localhost:5173")
+	csrfRec2 := httptest.NewRecorder()
+	engine.ServeHTTP(csrfRec2, csrfReq2)
+	var googleCSRF *http.Cookie
+	for _, ck := range csrfRec2.Result().Cookies() {
+		if ck.Name == authCfg.CSRFCookieName {
+			googleCSRF = ck
+		}
+	}
+
+	googleReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/google", bytes.NewReader([]byte(`{"idToken":"valid-google-token"}`)))
+	googleReq.Header.Set("Content-Type", "application/json")
+	googleReq.Header.Set("Origin", "http://localhost:5173")
+	googleReq.Header.Set(middleware.CSRFHeaderName, googleCSRF.Value)
+	googleReq.AddCookie(googleCSRF)
+	googleReq.AddCookie(voterCookie)
+	googleRec := httptest.NewRecorder()
+	engine.ServeHTTP(googleRec, googleReq)
+	if googleRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK on Google login with bootstrapped CSRF, got %d (%s)", googleRec.Code, googleRec.Body.String())
+	}
+}

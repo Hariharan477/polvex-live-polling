@@ -9,6 +9,7 @@ import { AuthContext } from '@/context/authContextObject';
 import type { AuthContextValue } from '@/context/authContextObject';
 import { ApiError } from '@/services/apiClient';
 import {
+  bootstrapCsrfSession,
   fetchCurrentUser,
   loginUser,
   loginWithGoogle as loginWithGoogleService,
@@ -45,10 +46,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
       if (err instanceof ApiError && err.status === 401) {
         setUser(null);
         setStatus('unauthenticated');
+        void bootstrapCsrfSession(signal);
         return;
       }
       setUser(null);
       setStatus('unauthenticated');
+      void bootstrapCsrfSession(signal);
     }
   }, []);
 
@@ -94,6 +97,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     } finally {
       setUser(null);
       setStatus('unauthenticated');
+      void bootstrapCsrfSession();
     }
   }, []);
 

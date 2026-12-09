@@ -104,7 +104,13 @@ export function SignupPage({
       onAuthenticated();
     } catch (err: unknown) {
       if (err instanceof ApiError) {
-        setServerError(err.message);
+        if (err.code === 'csrf_invalid') {
+          setServerError(
+            'Security verification expired. Please try again with cookies enabled.',
+          );
+        } else {
+          setServerError(err.message);
+        }
       } else {
         setServerError('Unable to create account right now. Please try again.');
       }
@@ -233,6 +239,9 @@ export function SignupPage({
               disabled={isSubmitting}
               onChange={(e) => {
                 setFullName(e.target.value);
+                if (serverError) {
+                  setServerError(null);
+                }
                 if (fieldErrors.fullName) {
                   setFieldErrors((prev) => ({ ...prev, fullName: undefined }));
                 }
@@ -250,6 +259,9 @@ export function SignupPage({
               disabled={isSubmitting}
               onChange={(e) => {
                 setEmail(e.target.value);
+                if (serverError) {
+                  setServerError(null);
+                }
                 if (fieldErrors.email) {
                   setFieldErrors((prev) => ({ ...prev, email: undefined }));
                 }
@@ -269,6 +281,9 @@ export function SignupPage({
               allowPasswordToggle
               onChange={(e) => {
                 setPassword(e.target.value);
+                if (serverError) {
+                  setServerError(null);
+                }
                 if (fieldErrors.password) {
                   setFieldErrors((prev) => ({ ...prev, password: undefined }));
                 }
@@ -287,6 +302,9 @@ export function SignupPage({
               allowPasswordToggle
               onChange={(e) => {
                 setConfirmPassword(e.target.value);
+                if (serverError) {
+                  setServerError(null);
+                }
                 if (fieldErrors.confirmPassword) {
                   setFieldErrors((prev) => ({
                     ...prev,
@@ -313,6 +331,9 @@ export function SignupPage({
 
           <GoogleSignInButton
             disabled={isSubmitting}
+            onStart={() => {
+              setServerError(null);
+            }}
             onSuccess={onAuthenticated}
             onError={(message) => {
               setServerError(message);

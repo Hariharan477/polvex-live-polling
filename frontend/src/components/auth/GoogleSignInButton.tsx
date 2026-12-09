@@ -54,12 +54,14 @@ function loadGoogleIdentityScript(): Promise<void> {
 
 export interface GoogleSignInButtonProps {
   readonly disabled?: boolean;
+  readonly onStart?: () => void;
   readonly onSuccess: () => void;
   readonly onError: (message: string) => void;
 }
 
 export function GoogleSignInButton({
   disabled = false,
+  onStart,
   onSuccess,
   onError,
 }: GoogleSignInButtonProps) {
@@ -70,10 +72,12 @@ export function GoogleSignInButton({
   const [isSdkReady, setIsSdkReady] = useState(false);
   const [sdkUnavailable, setSdkUnavailable] = useState(false);
 
+  const onStartRef = useRef(onStart);
   const onSuccessRef = useRef(onSuccess);
   const onErrorRef = useRef(onError);
   const loginWithGoogleRef = useRef(loginWithGoogle);
 
+  onStartRef.current = onStart;
   onSuccessRef.current = onSuccess;
   onErrorRef.current = onError;
   loginWithGoogleRef.current = loginWithGoogle;
@@ -108,6 +112,7 @@ export function GoogleSignInButton({
               return;
             }
 
+            onStartRef.current?.();
             setIsVerifying(true);
             void loginWithGoogleRef
               .current(response.credential)
@@ -121,7 +126,13 @@ export function GoogleSignInButton({
                   return;
                 }
                 if (err instanceof ApiError) {
-                  onErrorRef.current(err.message);
+                  if (err.code === 'csrf_invalid') {
+                    onErrorRef.current(
+                      'Security verification expired. Please try again with cookies enabled.',
+                    );
+                  } else {
+                    onErrorRef.current(err.message);
+                  }
                 } else {
                   onErrorRef.current(
                     'Google Sign-In failed. Please try again.',

@@ -32,7 +32,7 @@ func CSRFProtection(allowedOrigins []string, sessionCookieNames []string, csrfCo
 			return
 		}
 
-		if hasSessionCookie(c, sessionCookieNames) {
+		if hasSessionCookie(c, sessionCookieNames) || hasCookieValue(c, csrfCookieName) {
 			csrfCookie, csrfErr := c.Cookie(csrfCookieName)
 			csrfHeader := strings.TrimSpace(c.GetHeader(CSRFHeaderName))
 			if csrfErr != nil || csrfCookie == "" || csrfHeader == "" ||
@@ -50,12 +50,17 @@ func CSRFProtection(allowedOrigins []string, sessionCookieNames []string, csrfCo
 	}
 }
 
+func hasCookieValue(c *gin.Context, name string) bool {
+	if strings.TrimSpace(name) == "" {
+		return false
+	}
+	val, err := c.Cookie(name)
+	return err == nil && strings.TrimSpace(val) != ""
+}
+
 func hasSessionCookie(c *gin.Context, cookieNames []string) bool {
 	for _, name := range cookieNames {
-		if strings.TrimSpace(name) == "" {
-			continue
-		}
-		if val, err := c.Cookie(name); err == nil && strings.TrimSpace(val) != "" {
+		if hasCookieValue(c, name) {
 			return true
 		}
 	}

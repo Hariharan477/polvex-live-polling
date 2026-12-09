@@ -1,4 +1,9 @@
-import { apiGet, apiPost } from '@/services/apiClient';
+import {
+  apiGet,
+  apiPost,
+  clearCachedCsrfToken,
+  refreshCsrfToken,
+} from '@/services/apiClient';
 import type {
   AuthResponse,
   AuthUser,
@@ -6,6 +11,12 @@ import type {
   MessageResponse,
   RegisterPayload,
 } from '@/types/auth';
+
+export async function bootstrapCsrfSession(
+  signal?: AbortSignal,
+): Promise<void> {
+  await refreshCsrfToken(signal);
+}
 
 export async function registerUser(
   payload: RegisterPayload,
@@ -25,7 +36,9 @@ export async function loginWithGoogle(idToken: string): Promise<AuthUser> {
 }
 
 export async function logoutUser(): Promise<MessageResponse> {
-  return apiPost<MessageResponse>('/auth/logout');
+  const response = await apiPost<MessageResponse>('/auth/logout');
+  clearCachedCsrfToken();
+  return response;
 }
 
 export async function fetchCurrentUser(

@@ -56,6 +56,7 @@ func NewRouter(
 		if authHandler != nil && authService != nil {
 			authGroup := v1.Group("/auth")
 			{
+				authGroup.GET("/csrf", authHandler.CSRFToken)
 				authGroup.POST("/register", authHandler.Register)
 				authGroup.POST("/login", authHandler.Login)
 				authGroup.POST("/google", authHandler.GoogleLogin)
