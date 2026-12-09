@@ -122,18 +122,10 @@ export async function submitVote(
 }
 
 export function buildPollWebSocketUrl(shareId: string): string {
-  const { apiBaseUrl } = getAppEnvironment();
+  const { webSocketBaseUrl } = getAppEnvironment();
   const basePathPrefix = '/polls/share/' + encodeURIComponent(shareId) + '/ws';
-  if (typeof window === 'undefined') {
-    return `${apiBaseUrl}${basePathPrefix}`;
-  }
-  const resolved = new URL(apiBaseUrl, window.location.origin);
-  resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
-  const basePath = resolved.pathname.endsWith('/')
-    ? resolved.pathname.slice(0, -1)
-    : resolved.pathname;
-  resolved.pathname = `${basePath}${basePathPrefix}`;
-  resolved.search = '';
-  resolved.hash = '';
-  return resolved.toString();
+  const normalizedBase = webSocketBaseUrl.endsWith('/')
+    ? webSocketBaseUrl.slice(0, -1)
+    : webSocketBaseUrl;
+  return `${normalizedBase}${basePathPrefix}`;
 }
