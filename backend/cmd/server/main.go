@@ -82,14 +82,15 @@ func run() error {
 	)
 	authHandler := handlers.NewAuthHandler(authService, cfg.Auth)
 
-	pollService := services.NewPollServiceWithVotes(pollRepo, voteRepo)
+	voteCounters := redisClient.VoteCounters()
+	pollService := services.NewPollServiceWithDependencies(pollRepo, voteRepo, voteCounters)
 	pollHandler := handlers.NewPollHandler(pollService)
 
 	pubSubBroker := redisClient.PubSub()
 	voteService := services.NewVoteServiceWithPubSub(
 		pollRepo,
 		voteRepo,
-		redisClient.VoteCounters(),
+		voteCounters,
 		pubSubBroker,
 		cfg.Vote.VoterHashSecret,
 	)

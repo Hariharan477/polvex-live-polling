@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import type { SubmitEvent } from 'react';
-import { Badge, Button, Card, FormField } from '@/components/ui';
+import { Badge, Button, Card, ConfirmDialog, FormField } from '@/components/ui';
 import { ApiError } from '@/services/apiClient';
-import { closePoll, getPollById, updatePoll } from '@/services/pollService';
+import {
+  closePoll,
+  deletePoll,
+  getPollById,
+  updatePoll,
+} from '@/services/pollService';
 import type { Poll } from '@/types/poll';
 import {
   buildPollShareUrl,
@@ -17,6 +22,7 @@ export interface PollDetailsPageProps {
   readonly onBack: () => void;
   readonly onViewResults: (pollId: string) => void;
   readonly onOpenPublicShare: (shareId: string) => void;
+  readonly onDeleted: (message: string) => void;
 }
 
 interface OptionDraft {
@@ -29,6 +35,7 @@ export function PollDetailsPage({
   onBack,
   onViewResults,
   onOpenPublicShare,
+  onDeleted,
 }: PollDetailsPageProps) {
   const descriptionId = useId();
   const [poll, setPoll] = useState<Poll | null>(null);
@@ -37,6 +44,9 @@ export function PollDetailsPage({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [isEditing, setIsEditing] = useState(false);
   const [editQuestion, setEditQuestion] = useState('');
@@ -126,6 +136,28 @@ export function PollDetailsPage({
       }
     } finally {
       setIsClosing(false);
+    }
+  }
+
+  async function handleConfirmDelete(): Promise<void> {
+    if (!poll || isDeleting) {
+      return;
+    }
+    setIsDeleting(true);
+    setDeleteError(null);
+    setError(null);
+    try {
+      await deletePoll(poll.id);
+      setShowDeleteConfirm(false);
+      onDeleted(`Poll "${poll.question}" was deleted.`);
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        setDeleteError(err.message);
+      } else {
+        setDeleteError('Unable to delete poll.');
+      }
+    } finally {
+      setIsDeleting(false);
     }
   }
 
@@ -268,6 +300,18 @@ export function PollDetailsPage({
               }}
             >
               {isClosing ? 'Closing...' : 'Close Poll'}
+            </Button>
+          )}
+          {!isOpen && (
+            <Button
+              variant="danger"
+              disabled={isClosing || isDeleting}
+              onClick={() => {
+                setDeleteError(null);
+                setShowDeleteConfirm(true);
+              }}
+            >
+              {isDeleting ? 'Deleting...' : 'Delete Poll'}
             </Button>
           )}
         </div>
@@ -467,6 +511,26 @@ export function PollDetailsPage({
           </div>
         </Card>
       )}
+
+      <ConfirmDialog
+        open={showDeleteConfirm}
+        title="Delete poll?"
+        description={`Are you sure you want to delete "${poll.question}"? Its public share link will stop accepting viewers while historical vote records remain preserved.`}
+        confirmLabel="Delete Poll"
+        busyLabel="Deleting..."
+        confirmVariant="danger"
+        isBusy={isDeleting}
+        errorMessage={deleteError}
+        onConfirm={() => {
+          void handleConfirmDelete();
+        }}
+        onCancel={() => {
+          if (!isDeleting) {
+            setDeleteError(null);
+            setShowDeleteConfirm(false);
+          }
+        }}
+      />
     </div>
   );
 }

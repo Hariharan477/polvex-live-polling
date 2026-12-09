@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Badge, Button, Card } from '@/components/ui';
+import { Badge, Button, Card, ConfirmDialog } from '@/components/ui';
 import { ApiError } from '@/services/apiClient';
-import { closePoll, listMyPolls } from '@/services/pollService';
+import { closePoll, deletePoll, listMyPolls } from '@/services/pollService';
 import type { Poll, PollListResponse } from '@/types/poll';
 import {
   buildPollShareUrl,
@@ -15,6 +15,8 @@ export interface MyPollsPageProps {
   readonly onSelectPoll: (pollId: string) => void;
   readonly onViewResults: (pollId: string) => void;
   readonly onOpenPublicShare: (shareId: string) => void;
+  readonly flashMessage?: string | null;
+  readonly onDismissFlash?: () => void;
 }
 
 const PAGE_LIMIT = 6;
@@ -24,6 +26,8 @@ export function MyPollsPage({
   onSelectPoll,
   onViewResults,
   onOpenPublicShare,
+  flashMessage = null,
+  onDismissFlash,
 }: MyPollsPageProps) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<PollListResponse | null>(null);
@@ -31,6 +35,10 @@ export function MyPollsPage({
   const [error, setError] = useState<string | null>(null);
   const [copiedPollId, setCopiedPollId] = useState<string | null>(null);
   const [closingPollId, setClosingPollId] = useState<string | null>(null);
+  const [pollToDelete, setPollToDelete] = useState<Poll | null>(null);
+  const [deletingPollId, setDeletingPollId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
 
   const loadPolls = useCallback(
     async (targetPage: number, signal?: AbortSignal) => {
@@ -103,6 +111,41 @@ export function MyPollsPage({
     }
   }
 
+  async function handleConfirmDelete(): Promise<void> {
+    if (!pollToDelete || deletingPollId) {
+      return;
+    }
+    const target = pollToDelete;
+    setDeletingPollId(target.id);
+    setDeleteError(null);
+    setError(null);
+    setActionMessage(null);
+    try {
+      await deletePoll(target.id);
+      setPollToDelete(null);
+      onDismissFlash?.();
+      setActionMessage(`Poll "${target.question}" was deleted.`);
+
+      const remainingOnPage = (data?.polls.length ?? 1) - 1;
+      const nextPage = remainingOnPage <= 0 && page > 1 ? page - 1 : page;
+      if (nextPage !== page) {
+        setPage(nextPage);
+      } else {
+        await loadPolls(nextPage);
+      }
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        setDeleteError(err.message);
+      } else {
+        setDeleteError('Unable to delete poll.');
+      }
+    } finally {
+      setDeletingPollId(null);
+    }
+  }
+
+  const visibleSuccess = actionMessage ?? flashMessage;
+
   return (
     <div className="polvex-polls-page">
       <div className="polvex-page-header">
@@ -132,6 +175,12 @@ export function MyPollsPage({
       {error && (
         <div className="polvex-alert-error" role="alert">
           {error}
+        </div>
+      )}
+
+      {visibleSuccess && (
+        <div className="polvex-alert-success" role="status">
+          {visibleSuccess}
         </div>
       )}
 
@@ -253,6 +302,20 @@ export function MyPollsPage({
                           {closingPollId === poll.id ? 'Closing...' : 'Close'}
                         </Button>
                       )}
+
+                      {(poll.status === 'closed' || poll.isExpired) && (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={deletingPollId === poll.id}
+                          onClick={() => {
+                            setDeleteError(null);
+                            setPollToDelete(poll);
+                          }}
+                        >
+                          {deletingPollId === poll.id ? 'Deleting...' : 'Delete'}
+                        </Button>
+                      )}
                     </div>
                   </Card>
                 );
@@ -292,6 +355,30 @@ export function MyPollsPage({
           </>
         )
       )}
+
+      <ConfirmDialog
+        open={pollToDelete !== null}
+        title="Delete poll?"
+        description={
+          pollToDelete
+            ? `Are you sure you want to delete "${pollToDelete.question}"? Its public share link will be disabled while historical vote records remain preserved.`
+            : ''
+        }
+        confirmLabel="Delete Poll"
+        busyLabel="Deleting..."
+        confirmVariant="danger"
+        isBusy={deletingPollId !== null}
+        errorMessage={deleteError}
+        onConfirm={() => {
+          void handleConfirmDelete();
+        }}
+        onCancel={() => {
+          if (!deletingPollId) {
+            setDeleteError(null);
+            setPollToDelete(null);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -185,6 +185,28 @@ func (h *PollHandler) Close(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"poll": poll})
 }
 
+// Delete handles DELETE /api/v1/polls/:id for closing/expired polls owned by the authenticated creator.
+func (h *PollHandler) Delete(c *gin.Context) {
+	requesterID, ok := middleware.GetAuthUserID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, models.ErrorResponse{
+			Error:      "unauthorized",
+			Message:    "Authentication is required",
+			StatusCode: http.StatusUnauthorized,
+		})
+		return
+	}
+
+	if err := h.pollService.Delete(c.Request.Context(), c.Param("id"), requesterID); err != nil {
+		h.writePollError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, models.MessageResponse{
+		Message: "Poll deleted successfully",
+	})
+}
+
 func parsePaginationParams(c *gin.Context) (int, int, bool) {
 	page := 1
 	limit := 10
@@ -251,6 +273,15 @@ func (h *PollHandler) writePollError(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, models.ErrorResponse{
 			Error:      "poll_closed",
 			Message:    "Closed or expired polls cannot be modified",
+			StatusCode: http.StatusConflict,
+		})
+		return
+	}
+
+	if errors.Is(err, services.ErrPollActiveDeleteBlocked) {
+		c.JSON(http.StatusConflict, models.ErrorResponse{
+			Error:      "poll_active",
+			Message:    "Active polls must be closed or expired before deletion",
 			StatusCode: http.StatusConflict,
 		})
 		return

@@ -95,6 +95,7 @@ func NewRouter(
 					protectedPolls.GET("/:id", pollHandler.GetByID)
 					protectedPolls.PATCH("/:id", pollHandler.Update)
 					protectedPolls.PATCH("/:id/close", pollHandler.Close)
+					protectedPolls.DELETE("/:id", pollHandler.Delete)
 				}
 			}
 		}

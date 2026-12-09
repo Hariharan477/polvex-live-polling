@@ -160,4 +160,45 @@ func TestMongoPollRepositoryIntegration(t *testing.T) {
 	if closed.Status != models.PollStatusClosed {
 		t.Errorf("expected status 'closed', got %q", closed.Status)
 	}
+
+	// Non-owner soft delete returns ErrPollNotFound
+	if _, err := repo.SoftDelete(ctx, p1.ID.Hex(), creatorB.Hex(), time.Now().UTC()); !errors.Is(err, ErrPollNotFound) {
+		t.Fatalf("expected ErrPollNotFound when non-owner tries to soft delete, got %v", err)
+	}
+
+	// Owner soft delete succeeds and hides poll from reads/listings while retaining soft-deleted doc
+	deleted, err := repo.SoftDelete(ctx, p1.ID.Hex(), creatorA.Hex(), time.Now().UTC())
+	if err != nil {
+		t.Fatalf("owner SoftDelete failed: %v", err)
+	}
+	if deleted.DeletedAt == nil {
+		t.Fatal("expected DeletedAt to be set on soft-deleted poll")
+	}
+	if _, err := repo.FindByID(ctx, p1.ID.Hex()); !errors.Is(err, ErrPollNotFound) {
+		t.Fatalf("expected ErrPollNotFound for FindByID after soft delete, got %v", err)
+	}
+	if _, err := repo.FindByShareID(ctx, p1.ShareID); !errors.Is(err, ErrPollNotFound) {
+		t.Fatalf("expected ErrPollNotFound for FindByShareID after soft delete, got %v", err)
+	}
+	afterDelList, afterDelTotal, err := repo.ListByCreator(ctx, creatorA.Hex(), 1, 10)
+	if err != nil {
+		t.Fatalf("ListByCreator after soft delete failed: %v", err)
+	}
+	if afterDelTotal != 0 || len(afterDelList) != 0 {
+		t.Fatalf("expected 0 polls for creatorA after soft delete, got total=%d len=%d", afterDelTotal, len(afterDelList))
+	}
+	afterDelAll, err := repo.ListAllByCreator(ctx, creatorA.Hex())
+	if err != nil {
+		t.Fatalf("ListAllByCreator after soft delete failed: %v", err)
+	}
+	if len(afterDelAll) != 0 {
+		t.Fatalf("expected 0 polls from ListAllByCreator after soft delete, got %d", len(afterDelAll))
+	}
+	rawCount, err := dbClient.Database().Collection("polls").CountDocuments(ctx, bson.M{"_id": p1.ID})
+	if err != nil {
+		t.Fatalf("CountDocuments failed: %v", err)
+	}
+	if rawCount != 1 {
+		t.Fatalf("expected soft-deleted MongoDB document to still exist (count=1), got %d", rawCount)
+	}
 }

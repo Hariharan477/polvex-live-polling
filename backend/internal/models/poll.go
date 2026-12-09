@@ -31,6 +31,12 @@ type Poll struct {
 	CreatedAt   time.Time     `bson:"createdAt" json:"-"`
 	UpdatedAt   time.Time     `bson:"updatedAt" json:"-"`
 	ExpiresAt   *time.Time    `bson:"expiresAt,omitempty" json:"-"`
+	DeletedAt   *time.Time    `bson:"deletedAt,omitempty" json:"-"`
+}
+
+// IsDeleted reports whether the poll has been soft-deleted.
+func (p *Poll) IsDeleted() bool {
+	return p != nil && p.DeletedAt != nil
 }
 
 // IsExpiredAt reports whether the poll has an expiration timestamp at or before now.

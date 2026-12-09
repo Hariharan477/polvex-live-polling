@@ -1,0 +1,50 @@
+.polvex-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: rgba(48, 38, 93, 0.42);
+  backdrop-filter: blur(4px);
+}
+
+.polvex-dialog {
+  width: 100%;
+  max-width: 28rem;
+  border-radius: var(--radius-xl, 1rem);
+  border: 1px solid var(--color-border-strong, #e9e5f2);
+  background: var(--color-bg-surface, #ffffff);
+  box-shadow: 0 24px 48px rgba(48, 38, 93, 0.18);
+  padding: var(--space-6, 1.5rem);
+  display: grid;
+  gap: var(--space-4, 1rem);
+}
+
+.polvex-dialog__header {
+  display: grid;
+  gap: var(--space-2, 0.5rem);
+}
+
+.polvex-dialog__title {
+  margin: 0;
+  font-size: var(--text-lg, 1.125rem);
+  font-weight: 700;
+  color: var(--color-text-primary, #30265d);
+}
+
+.polvex-dialog__description {
+  margin: 0;
+  font-size: var(--text-sm, 0.875rem);
+  line-height: 1.55;
+  color: var(--color-text-muted, #77718b);
+}
+
+.polvex-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3, 0.75rem);
+  padding-top: var(--space-2, 0.5rem);
+}

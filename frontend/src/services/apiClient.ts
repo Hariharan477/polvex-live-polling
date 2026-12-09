@@ -131,7 +131,7 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
 }
 
 async function executeRequest<T>(
-  method: 'GET' | 'POST' | 'PATCH',
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   path: string,
   body?: unknown,
   options: RequestOptions = {},
@@ -242,4 +242,11 @@ export async function apiPatch<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   return executeRequest<T>('PATCH', path, body, options);
+}
+
+export async function apiDelete<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<T> {
+  return executeRequest<T>('DELETE', path, undefined, options);
 }

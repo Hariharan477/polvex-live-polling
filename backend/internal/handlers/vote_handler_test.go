@@ -137,6 +137,14 @@ func (s *stubVoteCounterStore) ReconcilePollCounts(_ context.Context, pollID str
 	return nil
 }
 
+func (s *stubVoteCounterStore) DeletePollCounters(_ context.Context, pollID string, _ []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.counts, pollID)
+	delete(s.initialized, pollID)
+	return nil
+}
+
 func TestVoteHandlersCSRFConcurrencyAndRateLimiting(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

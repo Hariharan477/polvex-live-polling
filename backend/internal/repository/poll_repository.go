@@ -32,6 +32,7 @@ type PollRepository interface {
 	ListAllByCreator(ctx context.Context, creatorID string) ([]models.Poll, error)
 	Update(ctx context.Context, poll *models.Poll) error
 	Close(ctx context.Context, pollID, creatorID string, updatedAt time.Time) (*models.Poll, error)
+	SoftDelete(ctx context.Context, pollID, creatorID string, deletedAt time.Time) (*models.Poll, error)
 }
 
 type mongoPollRepository struct {
@@ -60,6 +61,15 @@ func (r *mongoPollRepository) EnsureIndexes(ctx context.Context) error {
 			},
 			Options: options.Index().
 				SetName("idx_polls_creator_created_at"),
+		},
+		{
+			Keys: bson.D{
+				{Key: "creatorId", Value: 1},
+				{Key: "deletedAt", Value: 1},
+				{Key: "createdAt", Value: -1},
+			},
+			Options: options.Index().
+				SetName("idx_polls_creator_active_created_at"),
 		},
 		{
 			Keys: bson.D{{Key: "expiresAt", Value: 1}},
@@ -100,7 +110,11 @@ func (r *mongoPollRepository) FindByID(ctx context.Context, id string) (*models.
 	}
 
 	var poll models.Poll
-	err = r.collection.FindOne(ctx, bson.D{{Key: "_id", Value: objectID}}).Decode(&poll)
+	filter := bson.D{
+		{Key: "_id", Value: objectID},
+		{Key: "deletedAt", Value: nil},
+	}
+	err = r.collection.FindOne(ctx, filter).Decode(&poll)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, ErrPollNotFound
@@ -117,7 +131,11 @@ func (r *mongoPollRepository) FindByShareID(ctx context.Context, shareID string)
 	}
 
 	var poll models.Poll
-	err := r.collection.FindOne(ctx, bson.D{{Key: "shareId", Value: trimmed}}).Decode(&poll)
+	filter := bson.D{
+		{Key: "shareId", Value: trimmed},
+		{Key: "deletedAt", Value: nil},
+	}
+	err := r.collection.FindOne(ctx, filter).Decode(&poll)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return nil, ErrPollNotFound
@@ -138,7 +156,10 @@ func (r *mongoPollRepository) ListByCreator(
 		return []models.Poll{}, 0, nil
 	}
 
-	filter := bson.D{{Key: "creatorId", Value: creatorObjID}}
+	filter := bson.D{
+		{Key: "creatorId", Value: creatorObjID},
+		{Key: "deletedAt", Value: nil},
+	}
 
 	total, err := r.collection.CountDocuments(ctx, filter)
 	if err != nil {
@@ -180,7 +201,10 @@ func (r *mongoPollRepository) ListAllByCreator(
 		return []models.Poll{}, nil
 	}
 
-	filter := bson.D{{Key: "creatorId", Value: creatorObjID}}
+	filter := bson.D{
+		{Key: "creatorId", Value: creatorObjID},
+		{Key: "deletedAt", Value: nil},
+	}
 	findOpts := options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}})
 
 	cursor, err := r.collection.Find(ctx, filter, findOpts)
@@ -207,6 +231,7 @@ func (r *mongoPollRepository) Update(ctx context.Context, poll *models.Poll) err
 	filter := bson.D{
 		{Key: "_id", Value: poll.ID},
 		{Key: "creatorId", Value: poll.CreatorID},
+		{Key: "deletedAt", Value: nil},
 	}
 
 	updateDoc := bson.M{
@@ -252,6 +277,7 @@ func (r *mongoPollRepository) Close(
 	filter := bson.D{
 		{Key: "_id", Value: pollObjID},
 		{Key: "creatorId", Value: creatorObjID},
+		{Key: "deletedAt", Value: nil},
 	}
 
 	updateDoc := bson.M{
@@ -271,4 +297,44 @@ func (r *mongoPollRepository) Close(
 		return nil, fmt.Errorf("failed to close poll: %w", err)
 	}
 	return &updated, nil
+}
+
+func (r *mongoPollRepository) SoftDelete(
+	ctx context.Context,
+	pollID string,
+	creatorID string,
+	deletedAt time.Time,
+) (*models.Poll, error) {
+	pollObjID, err := bson.ObjectIDFromHex(strings.TrimSpace(pollID))
+	if err != nil {
+		return nil, ErrPollNotFound
+	}
+	creatorObjID, err := bson.ObjectIDFromHex(strings.TrimSpace(creatorID))
+	if err != nil {
+		return nil, ErrPollNotFound
+	}
+
+	filter := bson.D{
+		{Key: "_id", Value: pollObjID},
+		{Key: "creatorId", Value: creatorObjID},
+		{Key: "deletedAt", Value: nil},
+	}
+
+	updateDoc := bson.M{
+		"$set": bson.M{
+			"deletedAt": deletedAt,
+			"updatedAt": deletedAt,
+		},
+	}
+
+	opts := options.FindOneAndUpdate().SetReturnDocument(options.After)
+	var deleted models.Poll
+	err = r.collection.FindOneAndUpdate(ctx, filter, updateDoc, opts).Decode(&deleted)
+	if err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return nil, ErrPollNotFound
+		}
+		return nil, fmt.Errorf("failed to soft-delete poll: %w", err)
+	}
+	return &deleted, nil
 }

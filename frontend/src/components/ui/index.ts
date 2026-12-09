@@ -8,3 +8,4 @@ export { Container } from './Container';
 export type { ContainerProps } from './Container';
 export { FormField } from './FormField';
 export type { FormFieldProps } from './FormField';
+export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';

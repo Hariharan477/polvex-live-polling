@@ -1,4 +1,4 @@
-import { apiGet, apiPatch, apiPost } from '@/services/apiClient';
+import { apiDelete, apiGet, apiPatch, apiPost } from '@/services/apiClient';
 import { getAppEnvironment } from '@/utils/env';
 import type {
   CreatePollPayload,
@@ -92,6 +92,12 @@ export async function closePoll(id: string): Promise<Poll> {
     `/polls/${encodeURIComponent(id)}/close`,
   );
   return res.poll;
+}
+
+export async function deletePoll(id: string): Promise<void> {
+  await apiDelete<{ readonly message: string }>(
+    `/polls/${encodeURIComponent(id)}`,
+  );
 }
 
 export async function getPollResultsByShareId(

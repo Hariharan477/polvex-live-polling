@@ -92,6 +92,9 @@ func (f failingVoteCounterStore) GetOptionCounts(_ context.Context, _ string, _ 
 func (f failingVoteCounterStore) ReconcilePollCounts(_ context.Context, _ string, _ []string, _ map[string]int64, _ string) error {
 	return f.err
 }
+func (f failingVoteCounterStore) DeletePollCounters(_ context.Context, _ string, _ []string) error {
+	return f.err
+}
 
 type trackingVoteCounterStore struct {
 	mu          sync.Mutex
@@ -149,6 +152,14 @@ func (s *trackingVoteCounterStore) ReconcilePollCounts(_ context.Context, pollID
 	if countedVoteID != "" {
 		s.counted[countedVoteID] = true
 	}
+	return nil
+}
+
+func (s *trackingVoteCounterStore) DeletePollCounters(_ context.Context, pollID string, _ []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.counts, pollID)
+	delete(s.initialized, pollID)
 	return nil
 }
 

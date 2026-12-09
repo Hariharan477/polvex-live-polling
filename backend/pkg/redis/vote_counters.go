@@ -40,6 +40,7 @@ type VoteCounterStore interface {
 	RecordVote(ctx context.Context, pollID, optionID, voteID string) (RecordVoteResult, error)
 	GetOptionCounts(ctx context.Context, pollID string, optionIDs []string) (map[string]int64, bool, error)
 	ReconcilePollCounts(ctx context.Context, pollID string, optionIDs []string, authoritativeCounts map[string]int64, countedVoteID string) error
+	DeletePollCounters(ctx context.Context, pollID string, optionIDs []string) error
 }
 
 var recordVoteScript = goredis.NewScript(`
@@ -185,6 +186,27 @@ func (s *voteCounterStore) ReconcilePollCounts(
 
 	if _, err := pipe.Exec(ctx); err != nil {
 		return fmt.Errorf("redis ReconcilePollCounts pipeline failed: %w", err)
+	}
+	return nil
+}
+
+func (s *voteCounterStore) DeletePollCounters(
+	ctx context.Context,
+	pollID string,
+	optionIDs []string,
+) error {
+	if s.client == nil {
+		return errors.New("redis client is not initialized")
+	}
+
+	keys := make([]string, 0, len(optionIDs)+1)
+	keys = append(keys, pollInitKey(pollID))
+	for _, optionID := range optionIDs {
+		keys = append(keys, pollOptionCounterKey(pollID, optionID))
+	}
+
+	if err := s.client.Del(ctx, keys...).Err(); err != nil {
+		return fmt.Errorf("redis DeletePollCounters failed: %w", err)
 	}
 	return nil
 }

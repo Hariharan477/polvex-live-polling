@@ -112,6 +112,9 @@ function AppContent() {
     resolveRouteFromPathname(window.location.pathname),
   );
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [pollsFlashMessage, setPollsFlashMessage] = useState<string | null>(
+    null,
+  );
 
   const navigate = useCallback((nextRoute: AppRoute) => {
     setRoute(nextRoute);
@@ -120,6 +123,12 @@ function AppContent() {
       window.history.pushState(null, '', targetPath);
     }
   }, []);
+
+  useEffect(() => {
+    if (route.name !== 'polls') {
+      setPollsFlashMessage(null);
+    }
+  }, [route.name]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -257,10 +266,16 @@ function AppContent() {
               navigate({ name: 'polls' });
             }}
             onCreated={() => {
-              // Keep the user on CreatePollPage so they can copy the share link or inspect details.
+              // Keep the user on CreatePollPage so they can copy the share link or view the published poll.
             }}
             onViewDetails={(pollId) => {
               navigate({ name: 'poll-details', pollId });
+            }}
+            onViewResults={(pollId) => {
+              navigate({ name: 'poll-results', pollId });
+            }}
+            onOpenPublicShare={(shareId) => {
+              navigate({ name: 'public-share', shareId });
             }}
           />
         )}
@@ -279,6 +294,10 @@ function AppContent() {
             onOpenPublicShare={(shareId) => {
               navigate({ name: 'public-share', shareId });
             }}
+            flashMessage={pollsFlashMessage}
+            onDismissFlash={() => {
+              setPollsFlashMessage(null);
+            }}
           />
         )}
 
@@ -293,6 +312,10 @@ function AppContent() {
             }}
             onOpenPublicShare={(shareId) => {
               navigate({ name: 'public-share', shareId });
+            }}
+            onDeleted={(message) => {
+              setPollsFlashMessage(message);
+              navigate({ name: 'polls' });
             }}
           />
         )}

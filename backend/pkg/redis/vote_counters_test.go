@@ -125,4 +125,16 @@ func TestRedisVoteCountersLiveIntegration(t *testing.T) {
 	if reconciled[optA] != 5 || reconciled[optB] != 3 {
 		t.Fatalf("expected reconciled A=5, B=3, got %+v", reconciled)
 	}
+
+	// 6. DeletePollCounters removes poll init and option counter keys cleanly
+	if err := store.DeletePollCounters(ctx, pollID, optionIDs); err != nil {
+		t.Fatalf("DeletePollCounters failed: %v", err)
+	}
+	_, initAfterDelete, err := store.GetOptionCounts(ctx, pollID, optionIDs)
+	if err != nil {
+		t.Fatalf("GetOptionCounts after DeletePollCounters failed: %v", err)
+	}
+	if initAfterDelete {
+		t.Fatal("expected initialized=false after DeletePollCounters")
+	}
 }

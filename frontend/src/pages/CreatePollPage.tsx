@@ -15,6 +15,8 @@ export interface CreatePollPageProps {
   readonly onCancel: () => void;
   readonly onCreated: (poll: Poll) => void;
   readonly onViewDetails: (pollId: string) => void;
+  readonly onViewResults: (pollId: string) => void;
+  readonly onOpenPublicShare: (shareId: string) => void;
 }
 
 interface OptionDraft {
@@ -100,6 +102,8 @@ export function CreatePollPage({
   onCancel,
   onCreated,
   onViewDetails,
+  onViewResults,
+  onOpenPublicShare,
 }: CreatePollPageProps) {
   const descriptionId = useId();
   const [question, setQuestion] = useState('');
@@ -150,8 +154,11 @@ export function CreatePollPage({
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    if (isSubmitting) {
+      return;
+    }
+
     setServerError(null);
-    setCreatedPoll(null);
 
     const nextValidation = validatePollForm(
       question,
@@ -185,6 +192,17 @@ export function CreatePollPage({
         ...(isoExpiration ? { expiresAt: isoExpiration } : {}),
       });
 
+      setQuestion('');
+      setDescription('');
+      setOptions([
+        { key: nextKey, value: '' },
+        { key: nextKey + 1, value: '' },
+      ]);
+      setNextKey((k) => k + 2);
+      setExpiresAtLocal('');
+      setValidation({ optionErrors: [] });
+      setServerError(null);
+      setCopied(false);
       setCreatedPoll(poll);
       onCreated(poll);
     } catch (err: unknown) {
@@ -226,7 +244,8 @@ export function CreatePollPage({
       {createdPoll && (
         <div className="polvex-alert-success" role="status">
           <div>
-            <strong>Poll published!</strong> Share this link with your audience:
+            <strong>Poll published successfully.</strong> Share this link with
+            your audience:
           </div>
           <div className="polvex-share-box">
             <span className="polvex-share-box__url">
@@ -252,12 +271,30 @@ export function CreatePollPage({
             </Button>
             <Button
               size="sm"
+              variant="secondary"
+              onClick={() => {
+                onOpenPublicShare(createdPoll.shareId);
+              }}
+            >
+              View Poll
+            </Button>
+            <Button
+              size="sm"
               variant="primary"
+              onClick={() => {
+                onViewResults(createdPoll.id);
+              }}
+            >
+              View Live Results
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
               onClick={() => {
                 onViewDetails(createdPoll.id);
               }}
             >
-              Open Poll Details
+              Poll Details
             </Button>
           </div>
         </div>

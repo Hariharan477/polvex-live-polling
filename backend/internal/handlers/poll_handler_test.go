@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Hariharan477/polvex-live-polling/backend/internal/config"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/middleware"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/models"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/repository"
@@ -36,7 +37,7 @@ func (s *stubPollRepo) Create(_ context.Context, poll *models.Poll) error {
 }
 func (s *stubPollRepo) FindByID(_ context.Context, id string) (*models.Poll, error) {
 	p, ok := s.polls[id]
-	if !ok {
+	if !ok || p.DeletedAt != nil {
 		return nil, repository.ErrPollNotFound
 	}
 	copyPoll := p
@@ -44,7 +45,7 @@ func (s *stubPollRepo) FindByID(_ context.Context, id string) (*models.Poll, err
 }
 func (s *stubPollRepo) FindByShareID(_ context.Context, shareID string) (*models.Poll, error) {
 	for _, p := range s.polls {
-		if p.ShareID == shareID {
+		if p.ShareID == shareID && p.DeletedAt == nil {
 			copyPoll := p
 			return &copyPoll, nil
 		}
@@ -54,7 +55,7 @@ func (s *stubPollRepo) FindByShareID(_ context.Context, shareID string) (*models
 func (s *stubPollRepo) ListByCreator(_ context.Context, creatorID string, page, limit int) ([]models.Poll, int64, error) {
 	var matching []models.Poll
 	for _, p := range s.polls {
-		if p.CreatorID.Hex() == creatorID {
+		if p.CreatorID.Hex() == creatorID && p.DeletedAt == nil {
 			matching = append(matching, p)
 		}
 	}
@@ -75,7 +76,7 @@ func (s *stubPollRepo) ListByCreator(_ context.Context, creatorID string, page, 
 func (s *stubPollRepo) ListAllByCreator(_ context.Context, creatorID string) ([]models.Poll, error) {
 	var matching []models.Poll
 	for _, p := range s.polls {
-		if p.CreatorID.Hex() == creatorID {
+		if p.CreatorID.Hex() == creatorID && p.DeletedAt == nil {
 			matching = append(matching, p)
 		}
 	}
@@ -86,7 +87,7 @@ func (s *stubPollRepo) ListAllByCreator(_ context.Context, creatorID string) ([]
 }
 func (s *stubPollRepo) Update(_ context.Context, poll *models.Poll) error {
 	existing, ok := s.polls[poll.ID.Hex()]
-	if !ok || existing.CreatorID != poll.CreatorID {
+	if !ok || existing.DeletedAt != nil || existing.CreatorID != poll.CreatorID {
 		return repository.ErrPollNotFound
 	}
 	m := s.polls
@@ -95,11 +96,23 @@ func (s *stubPollRepo) Update(_ context.Context, poll *models.Poll) error {
 }
 func (s *stubPollRepo) Close(_ context.Context, pollID, creatorID string, updatedAt time.Time) (*models.Poll, error) {
 	existing, ok := s.polls[pollID]
-	if !ok || existing.CreatorID.Hex() != creatorID {
+	if !ok || existing.DeletedAt != nil || existing.CreatorID.Hex() != creatorID {
 		return nil, repository.ErrPollNotFound
 	}
 	existing.Status = models.PollStatusClosed
 	existing.UpdatedAt = updatedAt
+	s.polls[pollID] = existing
+	copyPoll := existing
+	return &copyPoll, nil
+}
+func (s *stubPollRepo) SoftDelete(_ context.Context, pollID, creatorID string, deletedAt time.Time) (*models.Poll, error) {
+	existing, ok := s.polls[pollID]
+	if !ok || existing.DeletedAt != nil || existing.CreatorID.Hex() != creatorID {
+		return nil, repository.ErrPollNotFound
+	}
+	ts := deletedAt
+	existing.DeletedAt = &ts
+	existing.UpdatedAt = deletedAt
 	s.polls[pollID] = existing
 	copyPoll := existing
 	return &copyPoll, nil
@@ -301,5 +314,230 @@ func TestPollHandlersEndToEnd(t *testing.T) {
 	}
 	if sumBody.Summary.TotalPolls != 1 || sumBody.Summary.ClosedPolls != 1 || len(sumBody.Summary.RecentPolls) != 1 {
 		t.Fatalf("unexpected creator A summary: %+v", sumBody.Summary)
+	}
+}
+
+func TestPollDeleteHTTPAndCSRFFlow(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	userRepo := newStubUserRepo()
+	pollRepo := newStubPollRepo()
+	voteRepo := &stubVoteRepo{}
+	voteCounters := newStubVoteCounterStore()
+	authCfg := testAuthSettings()
+	voteCfg := config.VoteSettings{
+		VoterCookieName: "polvex_voter_id",
+		VoterCookieTTL:  365 * 24 * time.Hour,
+		VoterHashSecret: "test-pepper",
+		RateLimitPerMin: 20,
+	}
+
+	authSvc := services.NewAuthService(userRepo, authCfg)
+	authHandler := NewAuthHandler(authSvc, authCfg)
+	pollSvc := services.NewPollServiceWithDependencies(pollRepo, voteRepo, voteCounters)
+	pollHandler := NewPollHandler(pollSvc)
+	voteSvc := services.NewVoteService(pollRepo, voteRepo, voteCounters, voteCfg.VoterHashSecret)
+	voteHandler := NewVoteHandler(voteSvc, authCfg, voteCfg)
+
+	engine := gin.New()
+	engine.Use(middleware.CSRFProtection([]string{"http://localhost:5173"}, []string{authCfg.CookieName, voteCfg.VoterCookieName}, authCfg.CSRFCookieName))
+	engine.POST("/api/v1/auth/register", authHandler.Register)
+	engine.GET("/api/v1/polls/share/:shareId", pollHandler.GetByShareID)
+	engine.GET("/api/v1/polls/share/:shareId/results", voteHandler.EnsureVoterSessionMiddleware(), voteHandler.GetResults)
+	engine.POST("/api/v1/polls/share/:shareId/votes", voteHandler.SubmitVote)
+
+	protected := engine.Group("/api/v1/polls")
+	protected.Use(middleware.RequireAuth(authSvc, authCfg.CookieName))
+	{
+		protected.POST("", pollHandler.Create)
+		protected.GET("", pollHandler.ListMine)
+		protected.GET("/summary", pollHandler.GetSummary)
+		protected.GET("/:id", pollHandler.GetByID)
+		protected.PATCH("/:id/close", pollHandler.Close)
+		protected.DELETE("/:id", pollHandler.Delete)
+	}
+
+	cookieA, csrfA := registerUserAndGetCookie(t, engine, "ownerA@example.com")
+	cookieB, csrfB := registerUserAndGetCookie(t, engine, "otherB@example.com")
+
+	// Creator A creates a poll
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/polls", bytes.NewReader([]byte(`{
+		"question": "Should this closed poll be soft-deleted?",
+		"options": ["Keep", "Archive"]
+	}`)))
+	createReq.Header.Set("Content-Type", "application/json")
+	createReq.Header.Set("Origin", "http://localhost:5173")
+	createReq.Header.Set(middleware.CSRFHeaderName, csrfA.Value)
+	createReq.AddCookie(cookieA)
+	createReq.AddCookie(csrfA)
+	createRec := httptest.NewRecorder()
+	engine.ServeHTTP(createRec, createReq)
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created, got %d (%s)", createRec.Code, createRec.Body.String())
+	}
+
+	var created struct {
+		Poll models.PollResponse `json:"poll"`
+	}
+	if err := json.Unmarshal(createRec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode created poll failed: %v", err)
+	}
+
+	// Seed an initial vote via public results bootstrap + vote submission so historical vote exists
+	resultsBootReq := httptest.NewRequest(http.MethodGet, "/api/v1/polls/share/"+created.Poll.ShareID+"/results", nil)
+	resultsBootRec := httptest.NewRecorder()
+	engine.ServeHTTP(resultsBootRec, resultsBootReq)
+	if resultsBootRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on results bootstrap, got %d", resultsBootRec.Code)
+	}
+	var voterCookie, voterCSRF *http.Cookie
+	for _, ck := range resultsBootRec.Result().Cookies() {
+		if ck.Name == voteCfg.VoterCookieName {
+			voterCookie = ck
+		}
+		if ck.Name == authCfg.CSRFCookieName {
+			voterCSRF = ck
+		}
+	}
+	if voterCookie == nil || voterCSRF == nil {
+		t.Fatal("expected voter session and CSRF cookies from results bootstrap")
+	}
+
+	voteBody, _ := json.Marshal(models.SubmitVoteRequest{OptionID: created.Poll.Options[0].ID})
+	voteReq := httptest.NewRequest(http.MethodPost, "/api/v1/polls/share/"+created.Poll.ShareID+"/votes", bytes.NewReader(voteBody))
+	voteReq.Header.Set("Content-Type", "application/json")
+	voteReq.Header.Set("Origin", "http://localhost:5173")
+	voteReq.Header.Set(middleware.CSRFHeaderName, voterCSRF.Value)
+	voteReq.AddCookie(voterCookie)
+	voteReq.AddCookie(voterCSRF)
+	voteRec := httptest.NewRecorder()
+	engine.ServeHTTP(voteRec, voteReq)
+	if voteRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 on public vote before delete, got %d (%s)", voteRec.Code, voteRec.Body.String())
+	}
+
+	// Active poll deletion must return 409 Conflict
+	activeDelReq := httptest.NewRequest(http.MethodDelete, "/api/v1/polls/"+created.Poll.ID, nil)
+	activeDelReq.Header.Set("Origin", "http://localhost:5173")
+	activeDelReq.Header.Set(middleware.CSRFHeaderName, csrfA.Value)
+	activeDelReq.AddCookie(cookieA)
+	activeDelReq.AddCookie(csrfA)
+	activeDelRec := httptest.NewRecorder()
+	engine.ServeHTTP(activeDelRec, activeDelReq)
+	if activeDelRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict deleting active poll, got %d (%s)", activeDelRec.Code, activeDelRec.Body.String())
+	}
+
+	// Close the poll
+	closeReq := httptest.NewRequest(http.MethodPatch, "/api/v1/polls/"+created.Poll.ID+"/close", nil)
+	closeReq.Header.Set("Origin", "http://localhost:5173")
+	closeReq.Header.Set(middleware.CSRFHeaderName, csrfA.Value)
+	closeReq.AddCookie(cookieA)
+	closeReq.AddCookie(csrfA)
+	closeRec := httptest.NewRecorder()
+	engine.ServeHTTP(closeRec, closeReq)
+	if closeRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 closing poll, got %d", closeRec.Code)
+	}
+
+	// Missing CSRF token on DELETE must return 403
+	noCSRFDelReq := httptest.NewRequest(http.MethodDelete, "/api/v1/polls/"+created.Poll.ID, nil)
+	noCSRFDelReq.Header.Set("Origin", "http://localhost:5173")
+	noCSRFDelReq.AddCookie(cookieA)
+	noCSRFDelReq.AddCookie(csrfA)
+	noCSRFDelRec := httptest.NewRecorder()
+	engine.ServeHTTP(noCSRFDelRec, noCSRFDelReq)
+	if noCSRFDelRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden when CSRF header missing on DELETE, got %d", noCSRFDelRec.Code)
+	}
+
+	// Non-owner DELETE on closed poll must return 403
+	nonOwnerDelReq := httptest.NewRequest(http.MethodDelete, "/api/v1/polls/"+created.Poll.ID, nil)
+	nonOwnerDelReq.Header.Set("Origin", "http://localhost:5173")
+	nonOwnerDelReq.Header.Set(middleware.CSRFHeaderName, csrfB.Value)
+	nonOwnerDelReq.AddCookie(cookieB)
+	nonOwnerDelReq.AddCookie(csrfB)
+	nonOwnerDelRec := httptest.NewRecorder()
+	engine.ServeHTTP(nonOwnerDelRec, nonOwnerDelReq)
+	if nonOwnerDelRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden on non-owner DELETE, got %d", nonOwnerDelRec.Code)
+	}
+
+	// Owner DELETE on closed poll succeeds with 200 OK
+	ownerDelReq := httptest.NewRequest(http.MethodDelete, "/api/v1/polls/"+created.Poll.ID, nil)
+	ownerDelReq.Header.Set("Origin", "http://localhost:5173")
+	ownerDelReq.Header.Set(middleware.CSRFHeaderName, csrfA.Value)
+	ownerDelReq.AddCookie(cookieA)
+	ownerDelReq.AddCookie(csrfA)
+	ownerDelRec := httptest.NewRecorder()
+	engine.ServeHTTP(ownerDelRec, ownerDelReq)
+	if ownerDelRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK on owner DELETE, got %d (%s)", ownerDelRec.Code, ownerDelRec.Body.String())
+	}
+
+	// Owner GET, public share, results, and vote submission must all return 404 after deletion
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		cookie *http.Cookie
+	}{
+		{"owner get by id", http.MethodGet, "/api/v1/polls/" + created.Poll.ID, cookieA},
+		{"public share view", http.MethodGet, "/api/v1/polls/share/" + created.Poll.ShareID, nil},
+		{"public results", http.MethodGet, "/api/v1/polls/share/" + created.Poll.ShareID + "/results", nil},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		if tc.cookie != nil {
+			req.AddCookie(tc.cookie)
+		}
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s expected 404 after delete, got %d", tc.name, rec.Code)
+		}
+	}
+
+	voteAfterDelReq := httptest.NewRequest(http.MethodPost, "/api/v1/polls/share/"+created.Poll.ShareID+"/votes", bytes.NewReader(voteBody))
+	voteAfterDelReq.Header.Set("Content-Type", "application/json")
+	voteAfterDelReq.Header.Set("Origin", "http://localhost:5173")
+	voteAfterDelReq.Header.Set(middleware.CSRFHeaderName, voterCSRF.Value)
+	voteAfterDelReq.AddCookie(voterCookie)
+	voteAfterDelReq.AddCookie(voterCSRF)
+	voteAfterDelRec := httptest.NewRecorder()
+	engine.ServeHTTP(voteAfterDelRec, voteAfterDelReq)
+	if voteAfterDelRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 when voting on deleted poll, got %d", voteAfterDelRec.Code)
+	}
+
+	// Summary excludes deleted poll and historical vote record remains intact
+	sumReq := httptest.NewRequest(http.MethodGet, "/api/v1/polls/summary", nil)
+	sumReq.AddCookie(cookieA)
+	sumRec := httptest.NewRecorder()
+	engine.ServeHTTP(sumRec, sumReq)
+	if sumRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /polls/summary after delete, got %d", sumRec.Code)
+	}
+	var sumBody struct {
+		Summary models.PollSummaryResponse `json:"summary"`
+	}
+	if err := json.Unmarshal(sumRec.Body.Bytes(), &sumBody); err != nil {
+		t.Fatalf("decode summary after delete failed: %v", err)
+	}
+	if sumBody.Summary.TotalPolls != 0 || sumBody.Summary.ClosedPolls != 0 || sumBody.Summary.TotalVotes != 0 || len(sumBody.Summary.RecentPolls) != 0 {
+		t.Fatalf("expected zeroed summary after delete, got %+v", sumBody.Summary)
+	}
+
+	voteRepo.mu.Lock()
+	preservedVotes := len(voteRepo.votes)
+	voteRepo.mu.Unlock()
+	if preservedVotes != 1 {
+		t.Fatalf("expected 1 historical vote preserved in voteRepo, got %d", preservedVotes)
+	}
+
+	voteCounters.mu.Lock()
+	redisStillInit := voteCounters.initialized[created.Poll.ID]
+	voteCounters.mu.Unlock()
+	if redisStillInit {
+		t.Fatal("expected Redis counters for deleted poll to be cleaned up")
 	}
 }

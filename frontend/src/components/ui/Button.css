@@ -75,3 +75,14 @@
   background-color: var(--color-bg-elevated);
   color: var(--color-text-primary);
 }
+
+.polvex-btn--danger {
+  background-color: var(--color-danger, #c53b5d);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(197, 59, 93, 0.22);
+}
+
+.polvex-btn--danger:not(:disabled):hover {
+  background-color: #a92e4d;
+  box-shadow: 0 6px 18px rgba(169, 46, 77, 0.3);
+}

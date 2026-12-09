@@ -6,12 +6,14 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"strings"
 	"time"
 
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/models"
 	"github.com/Hariharan477/polvex-live-polling/backend/internal/repository"
+	"github.com/Hariharan477/polvex-live-polling/backend/pkg/redis"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -35,6 +37,8 @@ var (
 	ErrPollForbidden = errors.New("you do not have permission to access or modify this poll")
 	// ErrPollClosed indicates a closed or expired poll cannot be modified.
 	ErrPollClosed = errors.New("closed or expired polls cannot be modified")
+	// ErrPollActiveDeleteBlocked indicates an active open poll must be closed or expired before deletion.
+	ErrPollActiveDeleteBlocked = errors.New("only closed or expired polls can be deleted")
 )
 
 // PollService encapsulates business rules and authorization for polls.
@@ -46,25 +50,37 @@ type PollService interface {
 	GetByShareID(ctx context.Context, shareID string) (models.PublicPollResponse, error)
 	Update(ctx context.Context, pollID, requesterID string, req models.UpdatePollRequest) (models.PollResponse, error)
 	Close(ctx context.Context, pollID, requesterID string) (models.PollResponse, error)
+	Delete(ctx context.Context, pollID, requesterID string) error
 }
 
 type pollService struct {
-	repo     repository.PollRepository
-	voteRepo repository.VoteRepository
-	now      func() time.Time
+	repo         repository.PollRepository
+	voteRepo     repository.VoteRepository
+	voteCounters redis.VoteCounterStore
+	now          func() time.Time
 }
 
 // NewPollService constructs a PollService backed by PollRepository.
 func NewPollService(repo repository.PollRepository) PollService {
-	return NewPollServiceWithVotes(repo, nil)
+	return NewPollServiceWithDependencies(repo, nil, nil)
 }
 
 // NewPollServiceWithVotes constructs a PollService with VoteRepository access for dashboard vote summaries.
 func NewPollServiceWithVotes(repo repository.PollRepository, voteRepo repository.VoteRepository) PollService {
+	return NewPollServiceWithDependencies(repo, voteRepo, nil)
+}
+
+// NewPollServiceWithDependencies constructs a PollService with dashboard summary and Redis cleanup support.
+func NewPollServiceWithDependencies(
+	repo repository.PollRepository,
+	voteRepo repository.VoteRepository,
+	voteCounters redis.VoteCounterStore,
+) PollService {
 	return &pollService{
-		repo:     repo,
-		voteRepo: voteRepo,
-		now:      func() time.Time { return time.Now().UTC() },
+		repo:         repo,
+		voteRepo:     voteRepo,
+		voteCounters: voteCounters,
+		now:          func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -356,6 +372,34 @@ func (s *pollService) Close(ctx context.Context, pollID, requesterID string) (mo
 	}
 
 	return closed.ToResponse(now), nil
+}
+
+func (s *pollService) Delete(ctx context.Context, pollID, requesterID string) error {
+	poll, err := s.loadOwnedPoll(ctx, pollID, requesterID)
+	if err != nil {
+		return err
+	}
+
+	now := s.now()
+	if poll.EffectiveStatus(now) != models.PollStatusClosed {
+		return ErrPollActiveDeleteBlocked
+	}
+
+	if _, delErr := s.repo.SoftDelete(ctx, poll.ID.Hex(), requesterID, now); delErr != nil {
+		if errors.Is(delErr, repository.ErrPollNotFound) {
+			return ErrPollNotFound
+		}
+		return fmt.Errorf("failed to delete poll: %w", delErr)
+	}
+
+	if s.voteCounters != nil {
+		optionIDs := extractOptionIDs(poll)
+		if redisErr := s.voteCounters.DeletePollCounters(ctx, poll.ID.Hex(), optionIDs); redisErr != nil {
+			log.Printf("warning: failed to clean up Redis counters for deleted poll %s (MongoDB soft delete preserved): %v", poll.ID.Hex(), redisErr)
+		}
+	}
+
+	return nil
 }
 
 func (s *pollService) loadOwnedPoll(ctx context.Context, pollID, requesterID string) (*models.Poll, error) {
