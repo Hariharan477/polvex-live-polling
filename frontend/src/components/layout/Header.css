@@ -67,6 +67,18 @@
   letter-spacing: 0.03em;
 }
 
+.polvex-header__full-logo {
+  width: clamp(6.75rem, 22vw, 8.75rem);
+  height: auto;
+  max-height: 2.25rem;
+  display: block;
+  object-fit: contain;
+  object-position: left center;
+  background: transparent;
+  border: none;
+  flex-shrink: 0;
+}
+
 .polvex-header__logo {
   width: 2rem;
   height: 2rem;
@@ -200,6 +212,11 @@
   .polvex-header__logo {
     width: 1.875rem;
     height: 1.875rem;
+  }
+
+  .polvex-header__full-logo {
+    width: 6.5rem;
+    max-height: 2rem;
   }
 
   .polvex-header__title {

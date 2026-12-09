@@ -51,19 +51,16 @@ export function Header({
         <button
           type="button"
           className="polvex-header__brand-btn"
+          aria-label="POLVEX Dashboard"
           onClick={() => {
             onSelectSection('overview');
           }}
         >
           <img
-            src="/assets/branding/polvex-icon.png"
-            alt=""
-            className="polvex-header__logo"
-            aria-hidden="true"
+            src="/assets/branding/polvex-logo.png"
+            alt="POLVEX"
+            className="polvex-header__full-logo"
           />
-          <span className="polvex-header__brand-text">
-            <span className="polvex-header__title">POLVEX</span>
-          </span>
         </button>
 
         <nav className="polvex-header__nav" aria-label="Primary navigation">
