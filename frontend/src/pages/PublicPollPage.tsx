@@ -241,9 +241,12 @@ export function PublicPollPage({ shareId, onGoHome }: PublicPollPageProps) {
     <div className="polvex-public-shell">
       <header className="polvex-public-header">
         <div className="polvex-header__brand">
-          <span className="polvex-header__logo" aria-hidden="true">
-            PX
-          </span>
+          <img
+            src="/assets/branding/polvex-icon.png"
+            alt=""
+            className="polvex-header__logo"
+            aria-hidden="true"
+          />
           <div className="polvex-header__brand-text">
             <span className="polvex-header__title">POLVEX</span>
             <span className="polvex-header__tagline">Audience Poll</span>

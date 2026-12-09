@@ -568,6 +568,57 @@
   }
 }
 
+@media (max-width: 639px) {
+  .polvex-polls-page {
+    gap: var(--space-4);
+  }
+
+  .polvex-page-header {
+    padding: var(--space-4);
+    gap: var(--space-3);
+  }
+
+  .polvex-page-header__actions {
+    gap: var(--space-2);
+  }
+
+  .polvex-create-grid {
+    gap: var(--space-4);
+  }
+
+  .polvex-preview-card {
+    position: static;
+  }
+
+  .polvex-polls-grid {
+    gap: var(--space-3);
+  }
+
+  .polvex-poll-card__actions {
+    margin-top: var(--space-3);
+    padding-top: var(--space-3);
+  }
+
+  .polvex-empty-state {
+    padding: var(--space-6) var(--space-4);
+  }
+
+  .polvex-public-header {
+    padding: var(--space-2) var(--space-3);
+    gap: var(--space-2);
+  }
+
+  .polvex-public-main {
+    padding: var(--space-4) var(--space-3);
+    justify-content: flex-start;
+  }
+
+  .polvex-live-strip {
+    padding: var(--space-2) var(--space-3);
+    gap: var(--space-2);
+  }
+}
+
 @media (min-width: 960px) {
   .polvex-create-grid {
     grid-template-columns: 1.15fr 0.85fr;

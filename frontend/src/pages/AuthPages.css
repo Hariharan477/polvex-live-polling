@@ -37,18 +37,23 @@
 .polvex-auth-brand__logo {
   width: 2.375rem;
   height: 2.375rem;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-md);
-  background: linear-gradient(
-    135deg,
-    var(--color-accent) 0%,
-    #8e76eb 100%
-  );
-  color: #ffffff;
-  font-size: var(--text-sm);
-  font-weight: 800;
-  box-shadow: 0 4px 12px rgba(115, 87, 218, 0.25);
+  display: block;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.polvex-auth-brand--full {
+  display: flex;
+  align-items: center;
+}
+
+.polvex-auth-brand__full-logo {
+  width: min(100%, 15.5rem);
+  height: auto;
+  max-height: 3.75rem;
+  object-fit: contain;
+  object-position: left center;
+  display: block;
 }
 
 .polvex-auth-brand__name {
@@ -282,6 +287,25 @@
 @keyframes polvex-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 639px) {
+  .polvex-auth-layout {
+    padding: var(--space-4) var(--space-3);
+  }
+
+  .polvex-auth-card {
+    padding: var(--space-5) var(--space-4);
+  }
+
+  .polvex-auth-card__mobile-brand {
+    margin-bottom: var(--space-4);
+    gap: var(--space-2);
+  }
+
+  .polvex-auth-card__header {
+    margin-bottom: var(--space-4);
   }
 }
 

@@ -3,6 +3,8 @@
   top: 0;
   z-index: 30;
   height: var(--header-height);
+  max-width: 100%;
+  overflow-x: clip;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -68,15 +70,9 @@
 .polvex-header__logo {
   width: 2.125rem;
   height: 2.125rem;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-md);
-  background: linear-gradient(135deg, var(--color-accent) 0%, #8e76eb 100%);
-  color: #ffffff;
-  font-size: var(--text-sm);
-  font-weight: 800;
+  display: block;
+  object-fit: contain;
   flex-shrink: 0;
-  box-shadow: 0 4px 12px rgba(115, 87, 218, 0.25);
 }
 
 .polvex-header__brand-text {
@@ -183,6 +179,36 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (max-width: 479px) {
+  .polvex-header {
+    padding-inline: var(--space-3);
+    gap: var(--space-2);
+  }
+
+  .polvex-header__left {
+    gap: var(--space-2);
+  }
+
+  .polvex-header__brand-btn {
+    gap: var(--space-2);
+  }
+
+  .polvex-header__logo {
+    width: 1.875rem;
+    height: 1.875rem;
+  }
+
+  .polvex-header__title {
+    font-size: var(--text-sm);
+  }
+}
+
+@media (max-width: 379px) {
+  .polvex-header__tagline {
+    display: none;
+  }
 }
 
 @media (min-width: 1024px) {

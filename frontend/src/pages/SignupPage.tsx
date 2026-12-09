@@ -125,9 +125,12 @@ export function SignupPage({
         <section className="polvex-auth-showcase" aria-label="POLVEX overview">
           <div>
             <div className="polvex-auth-brand">
-              <span className="polvex-auth-brand__logo" aria-hidden="true">
-                PX
-              </span>
+              <img
+                src="/assets/branding/polvex-icon.png"
+                alt=""
+                className="polvex-auth-brand__logo"
+                aria-hidden="true"
+              />
               <span className="polvex-auth-brand__name">POLVEX</span>
             </div>
 
@@ -200,9 +203,12 @@ export function SignupPage({
           aria-labelledby="polvex-signup-heading"
         >
           <div className="polvex-auth-card__mobile-brand">
-            <span className="polvex-auth-brand__logo" aria-hidden="true">
-              PX
-            </span>
+            <img
+              src="/assets/branding/polvex-icon.png"
+              alt=""
+              className="polvex-auth-brand__logo"
+              aria-hidden="true"
+            />
             <span className="polvex-auth-brand__name">POLVEX</span>
           </div>
 

@@ -40,3 +40,15 @@
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
 }
+
+@media (max-width: 639px) {
+  .polvex-card {
+    padding: var(--space-4);
+  }
+
+  .polvex-card__header {
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    margin-bottom: var(--space-3);
+  }
+}

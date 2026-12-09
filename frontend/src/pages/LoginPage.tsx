@@ -85,11 +85,12 @@ export function LoginPage({
       <div className="polvex-auth-wrapper">
         <section className="polvex-auth-showcase" aria-label="POLVEX overview">
           <div>
-            <div className="polvex-auth-brand">
-              <span className="polvex-auth-brand__logo" aria-hidden="true">
-                PX
-              </span>
-              <span className="polvex-auth-brand__name">POLVEX</span>
+            <div className="polvex-auth-brand polvex-auth-brand--full">
+              <img
+                src="/assets/branding/polvex-logo.png"
+                alt="POLVEX"
+                className="polvex-auth-brand__full-logo"
+              />
             </div>
 
             <h1
@@ -161,9 +162,12 @@ export function LoginPage({
           aria-labelledby="polvex-login-heading"
         >
           <div className="polvex-auth-card__mobile-brand">
-            <span className="polvex-auth-brand__logo" aria-hidden="true">
-              PX
-            </span>
+            <img
+              src="/assets/branding/polvex-icon.png"
+              alt=""
+              className="polvex-auth-brand__logo"
+              aria-hidden="true"
+            />
             <span className="polvex-auth-brand__name">POLVEX</span>
           </div>
 

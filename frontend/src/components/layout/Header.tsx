@@ -55,9 +55,12 @@ export function Header({
             onSelectSection('overview');
           }}
         >
-          <span className="polvex-header__logo" aria-hidden="true">
-            PX
-          </span>
+          <img
+            src="/assets/branding/polvex-icon.png"
+            alt=""
+            className="polvex-header__logo"
+            aria-hidden="true"
+          />
           <span className="polvex-header__brand-text">
             <span className="polvex-header__title">POLVEX</span>
             <span className="polvex-header__tagline">
